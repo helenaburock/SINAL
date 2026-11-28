@@ -1,82 +1,136 @@
-# Arquitetura do pipeline: relato do cidadão até a ação da prefeitura
+# Arquitetura do sistema: relato do cidadão até a ação da prefeitura
 
-> Status: rascunho da ideia, base para começar a implementação.
+> Status: rascunho da arquitetura, base para começar a implementação. Nada foi construído ainda.
+>
+> Base: o desenho de serviços do time (REST Open API, WS API, fila de prompts, Worker com agente, Redis, Postgres e orquestrador de dados abertos), adaptado às decisões abaixo.
+
+## Decisões de stack
+
+| Tema | Decisão |
+|------|---------|
+| Linguagem | **Python em todos os serviços** |
+| Agentes | **LangGraph** (rodando no Worker) |
+| LLM | Gemini (do desenho original), via Vertex AI na GCP |
+| Canal do cidadão | **WhatsApp real via [WAHA](https://waha.devlike.pro)** (WhatsApp HTTP API, self-hosted) |
+| Ingestão de dados | **Cloud Composer** (Airflow) **ou Cloud Run functions** para os scripts de injeção |
+| Deploy | **GCP, em uma VM** (Compute Engine) |
 
 ## Regra de ouro (o argumento anti-alucinação para o júri)
 
 **O LLM interpreta e escreve. Os números vêm sempre das ferramentas.**
 
-- Headway, atraso, comboio e previsão são calculados por código determinístico (GTFS, GPS, script oficial).
+- Headway, atraso, comboio e previsão são calculados por código determinístico (GTFS, GPS, script oficial) e ficam no Postgres.
 - Todo número no diagnóstico precisa apontar para o `tool_call_id` que o gerou. O Auditor reprova qualquer número sem origem.
 - Quem decide se a falha é grave é uma regra explícita (limiares), não o LLM. Assim o HITL é previsível na demo.
 
 ---
 
-## 1. Visão geral (4 camadas)
+## 1. Arquitetura de serviços
 
 ```mermaid
 flowchart LR
     classDef citizen fill:#e1f5fe,stroke:#0277bd,color:#000
-    classDef agent fill:#fff3e0,stroke:#ef6c00,color:#000
+    classDef svc fill:#fff3e0,stroke:#ef6c00,color:#000
+    classDef store fill:#ede7f6,stroke:#5e35b1,color:#000
     classDef data fill:#e8f5e9,stroke:#2e7d32,color:#000
     classDef operator fill:#fce4ec,stroke:#c2185b,color:#000
 
-    subgraph C["Cidadão: simulador de WhatsApp (web)"]
-        IN["Foto / Áudio / Texto"]:::citizen
-        OUT["Resposta + previsão corrigida"]:::citizen
+    ZAP["Cidadão no WhatsApp"]:::citizen
+
+    subgraph VM["VM na GCP (docker compose)"]
+        WAHA["WAHA<br/>gateway WhatsApp"]:::svc
+
+        subgraph REST["REST Open API (FastAPI)"]
+            CRUD["CRUD denúncia<br/>+ webhook WAHA"]:::svc
+            QEV["Query advents street<br/>(eventos na via)"]:::svc
+            DEC["Decisões HITL<br/>+ rotas do dashboard"]:::svc
+        end
+
+        subgraph WS["WS API: agente / realtime (FastAPI WebSocket)"]
+            BUSC["Bus checker"]:::svc
+            ADVC["Advents checker"]:::svc
+            CONN["Agente handle connections"]:::svc
+            BUSAPI["BUS api"]:::svc
+        end
+
+        QUEUE[["Fila de prompts<br/>(Procrastinate, sobre o Postgres)"]]:::store
+        REDIS[("Redis<br/>cache + pub/sub")]:::store
+        PG[("Postgres + PostGIS<br/>long term data<br/>+ checkpointer LangGraph")]:::store
+
+        subgraph WORKER["Worker (LangGraph)"]
+            AG["Grafo de agentes"]:::svc
+            TDOC["Tool: Document Reader"]:::svc
+            TSQL["Tool: SQL executer<br/>(somente leitura)"]:::svc
+            LLM["LLM Gemini"]:::svc
+        end
+
+        DASH["Dashboard COR / SMTR"]:::operator
     end
 
-    subgraph A["Camada agêntica (LangGraph)"]
-        G["Grafo de agentes<br/>+ checkpointer"]:::agent
+    subgraph ORQ["Orquestrador (fora da VM)"]
+        OPEN["Dados abertos<br/>ônibus, trajetos, adversidades da via, GTFS"]:::data
+        PIPE["Pipeline async<br/>Composer ou Cloud Run functions"]:::data
     end
 
-    subgraph D["Dados oficiais do hackathon"]
-        GTFS["GTFS planejado"]:::data
-        GPS["GPS da frota"]:::data
-        PRED["Modelo de previsão"]:::data
-        EVAL["Script de medição oficial"]:::data
-    end
-
-    subgraph P["Dashboard COR / SMTR"]
-        PANEL["Aba 1: Fila de decisões<br/>(HITL + histórico)"]:::operator
-        MAP["Aba 2: Mapa ao vivo"]:::operator
-        SMTR["Aba 3: Visão SMTR<br/>(ranking + insights)"]:::operator
-    end
-
-    DB[("Banco da solução<br/>relatos, diagnósticos,<br/>decisões, insights")]:::operator
-    ANALISTA["Agente Analista<br/>(sob demanda / agendado)"]:::agent
-
-    IN -->|POST /relatos| G
-    G -.->|tools, só leitura| D
-    G <-->|interrupt / resume| PANEL
-    G -->|grava| DB
-    G -->|mensagem final| OUT
-    DB --> PANEL & MAP & SMTR
-    GPS -.-> MAP
-    ANALISTA -.->|lê| DB & D
-    ANALISTA -->|insights| DB
+    ZAP <--> WAHA
+    WAHA -->|webhook 'message'| CRUD
+    CRUD --> PG
+    CRUD -->|enfileira| QUEUE
+    QUEUE --> AG
+    AG --> TDOC & TSQL & LLM
+    TSQL --> PG
+    AG -->|estado, diagnósticos| PG
+    AG -->|eventos| REDIS
+    AG -->|sendText / sendImage| WAHA
+    REDIS --> CONN
+    BUSC & ADVC --> REDIS
+    BUSAPI --> REDIS
+    CONN <-->|WebSocket| DASH
+    DASH -->|aprovar / editar / rejeitar| DEC
+    DEC -->|enfileira resume| QUEUE
+    QEV --> PG
+    OPEN --> PIPE --> PG
 ```
+
+### Do desenho original para a versão Python
+
+| Componente no desenho | Como fica | Observação |
+|-----------------------|-----------|------------|
+| **REST Open API** | FastAPI | CRUD de denúncias, consulta de eventos na via, **webhook do WAHA**, rotas do dashboard e da decisão HITL |
+| CRUD DENUNCIA | tabela `relatos` + rotas `/denuncias` | uma denúncia = um relato do cidadão; o `relato_id` vira o `thread_id` do LangGraph |
+| Query advents street | rota `/eventos-via` | eventos na via (obras, acidentes, alagamentos) vindos dos dados abertos; também viram tool do Investigador |
+| **WS API (agente / realtime)** | FastAPI com WebSocket | empurra para o dashboard o que acontece em tempo real |
+| Bus checker | tarefa periódica | lê as posições mais recentes da BUS api e detecta comboio/buraco de headway; grava no Redis |
+| Advents checker | tarefa periódica | verifica eventos novos na via perto das linhas monitoradas |
+| Agente handle connections | gerenciador de WebSocket | assina o pub/sub do Redis e repassa ao dashboard: caso novo, etapa do grafo, decisão, posições |
+| BUS api | cliente da API de GPS | fonte em tempo real das posições; o histórico vai ao Postgres pelo pipeline |
+| **PGBoss fila de prompts** | **Procrastinate** | pg-boss é Node; Procrastinate é o equivalente em Python, também usa o Postgres como fila (sem serviço extra). Alternativa: arq/RQ sobre o Redis que já existe |
+| **Redis (cache)** | Redis | cache das últimas posições + **pub/sub** entre Worker e WS API |
+| **Postgres (long term data)** | Postgres com **PostGIS** | dados oficiais, relatos, diagnósticos, decisões, insights e o checkpointer do LangGraph. PostGIS ajuda em "ônibus a menos de X m" e "ponto mais próximo" |
+| **Worker / Agente de IA** | processo Python consumindo a fila e rodando o grafo LangGraph | pode ter várias réplicas |
+| Tool: Document Reader | tool LangChain | lê documentos oficiais: contrato, tabelas de referência, documentação do script de medição (usada pelo Auditor e pelo Analista) |
+| Tool: SQL executer | tool LangChain com proteção (ver 2.2) | consulta os dados no Postgres |
+| LLM gemini | `langchain-google-vertexai` | Gemini é multimodal: entende **áudio e imagem** direto, sem STT separado |
+| **Orquestrador** | Composer ou Cloud Run functions (ver seção 6) | scripts de injeção dos dados abertos no Postgres |
 
 ---
 
 ## 1.1 Os agentes
 
-São 6 agentes (nós com LLM). O resto do pipeline é código determinístico.
+São 6 agentes (nós com LLM), todos rodando no **Worker**. O resto do pipeline é código determinístico.
 
 | # | Agente | Onde roda | O que faz |
 |---|--------|-----------|-----------|
-| 1 | **Triagem multimodal** | grafo do relato | áudio/foto/texto → relato estruturado; pede esclarecimento se faltar linha ou ponto |
+| 1 | **Triagem multimodal** | grafo do relato | áudio/foto/texto do WhatsApp → relato estruturado; pede esclarecimento se faltar linha ou ponto |
 | 2 | **Investigador** | grafo do relato | chama as tools de dados e monta o diagnóstico citando a origem de cada número |
-| 3 | **Auditor** | grafo do relato | confere os números contra as tools e as tabelas de referência; devolve ao Investigador se reprovar |
+| 3 | **Auditor** | grafo do relato | confere os números contra as tools e as tabelas de referência (Document Reader); devolve ao Investigador se reprovar |
 | 4 | **Propositor de ação** | grafo do relato | em caso crítico, sugere a ação operacional para o operador aprovar |
-| 5 | **Comunicador** | grafo do relato | resposta final ao cidadão com a previsão corrigida |
+| 5 | **Comunicador** | grafo do relato | resposta final ao cidadão pelo WhatsApp, com a previsão corrigida |
 | 6 | **Analista** | grafo separado (dashboard) | encontra padrões recorrentes e escreve os insights da visão SMTR (ver seção 7) |
 
 ---
 
 ## 2. O grafo LangGraph (nós, arestas e decisões)
-
-Versão refinada do fluxograma original. Acrescenta quatro coisas: pedido de esclarecimento ao cidadão, agrupamento de relatos repetidos, loop Auditor → Investigador e caminho de rejeição do operador.
 
 ```mermaid
 flowchart TD
@@ -86,11 +140,11 @@ flowchart TD
     classDef operator fill:#fce4ec,stroke:#c2185b,color:#000
     classDef data fill:#e8f5e9,stroke:#2e7d32,color:#000
 
-    START(["Relato bruto chega<br/>texto + áudio + foto"]):::citizen
+    START(["Relato chega pelo WhatsApp (WAHA)<br/>texto + áudio + foto"]):::citizen
 
-    TRIAGE["1. Agente Triagem multimodal<br/>STT do áudio, visão na foto<br/>→ linha, local, problema, urgência"]:::agent
+    TRIAGE["1. Agente Triagem multimodal<br/>Gemini ouve o áudio e vê a foto<br/>→ linha, local, problema, urgência"]:::agent
     COMPLETE{"Relato completo?<br/>(linha e local identificados)"}:::rule
-    ASK["Pedir esclarecimento<br/>'Qual linha? Em qual ponto?'"]:::citizen
+    ASK["Pedir esclarecimento no WhatsApp<br/>'Qual linha? Em qual ponto?'"]:::citizen
 
     RESOLVE["2. Resolver entidades<br/>texto → route_id, stop_id, janela de tempo"]:::rule
     CLUSTER["3. Agrupar relatos<br/>mesma linha + trecho + ~30 min<br/>→ contador de cidadãos afetados"]:::rule
@@ -99,7 +153,8 @@ flowchart TD
     T1[("get_planned_trips")]:::data
     T2[("get_vehicle_positions")]:::data
     T3[("get_predictions")]:::data
-    T4[("run_official_metric")]:::data
+    T4[("get_official_metrics")]:::data
+    T5[("get_street_events")]:::data
 
     AUD["5. Agente Auditor<br/>confere números vs. saídas das tools<br/>e tabelas de referência"]:::agent
     AUDOK{"Diagnóstico<br/>aprovado?"}:::rule
@@ -108,19 +163,19 @@ flowchart TD
     SEV{"6. Roteador de severidade<br/>(regra determinística)"}:::rule
 
     PROPOSE["7. Propor ação<br/>ex.: segurar ônibus, despachar reserva,<br/>alerta para frota"]:::agent
-    HITL[/"8. interrupt()<br/>Painel do operador: resumo técnico<br/>+ evidência do cidadão + ação proposta"/]:::operator
+    HITL[/"8. interrupt()<br/>Dashboard: resumo técnico<br/>+ evidência do cidadão + ação proposta"/]:::operator
     DEC{"Decisão do operador"}:::operator
     LOG[("Log auditável<br/>quem, quando, o quê, por quê")]:::operator
     EXEC["9. Publicar registro operacional<br/>(e disparar o alerta simulado)"]:::agent
 
     COMM["10. Agente Comunicador<br/>resposta + previsão corrigida"]:::agent
-    END(["Cidadão recebe no simulador"]):::citizen
+    END(["Cidadão recebe no WhatsApp"]):::citizen
 
     START --> TRIAGE --> COMPLETE
     COMPLETE -- Não --> ASK -->|cidadão responde| TRIAGE
     COMPLETE -- Sim --> RESOLVE --> CLUSTER --> INV
 
-    INV -.-> T1 & T2 & T3 & T4
+    INV -.-> T1 & T2 & T3 & T4 & T5
     INV --> AUD --> AUDOK
     AUDOK -- "Não (com motivo)" --> INV
     AUDOK -- "Não, 2ª vez" --> INCON --> COMM
@@ -138,32 +193,43 @@ flowchart TD
     COMM --> END
 ```
 
-### O que cada nó faz
+O pedido de esclarecimento também é um `interrupt()`: o grafo pausa esperando a próxima mensagem do mesmo `chatId` no WhatsApp, e o webhook retoma o thread em vez de abrir um relato novo.
+
+### 2.1 O que cada nó faz
 
 | # | Nó | Tipo | Entrada → saída |
 |---|----|------|-----------------|
-| 1 | Triagem multimodal | LLM (visão + STT) | mensagem bruta → `RelatoEstruturado` (saída estruturada / JSON schema) |
-| 2 | Resolver entidades | Código | "linha 474, ponto da Rio Branco" → `route_id`, `stop_id`, janela `[t-30min, t]` (busca fuzzy no GTFS) |
+| 1 | Triagem multimodal | LLM (Gemini com áudio + imagem) | mensagem do WAHA → `RelatoEstruturado` (saída estruturada / JSON schema) |
+| 2 | Resolver entidades | Código | "linha 474, ponto da Rio Branco" → `route_id`, `stop_id`, janela `[t-30min, t]` (busca fuzzy no GTFS + PostGIS se vier localização) |
 | 3 | Agrupar relatos | Código | junta relatos parecidos; 5 cidadãos reclamando do mesmo trecho pesam na severidade |
 | 4 | Investigador | LLM + tools | decide quais tools chamar e monta o diagnóstico preliminar, citando a origem de cada número |
-| 5 | Auditor | LLM + checagem em código | recalcula/confere cada número contra as tools e as tabelas de referência; reprova com motivo |
+| 5 | Auditor | LLM + checagem em código | confere cada número contra as tools e as tabelas de referência; reprova com motivo |
 | 6 | Roteador de severidade | Código | métricas → `rotina` ou `critico` (limiares abaixo) |
 | 7 | Propor ação | LLM | diagnóstico → ação operacional sugerida + justificativa |
-| 8 | HITL | `interrupt()` do LangGraph | pausa o grafo e salva o estado no checkpointer |
+| 8 | HITL | `interrupt()` do LangGraph | pausa o grafo e salva o estado no checkpointer do Postgres |
 | 9 | Executar | Código | grava o registro operacional e simula o alerta para a frota |
-| 10 | Comunicador | LLM | escreve a resposta em linguagem simples, com a previsão corrigida vinda de `get_predictions` |
+| 10 | Comunicador | LLM | escreve a resposta e envia pelo WAHA (`sendText`), com a previsão corrigida vinda de `get_predictions` |
 
-### Tools do Investigador
+### 2.2 Tools do Worker
 
-| Tool | Fonte | Retorna |
-|------|-------|---------|
-| `get_planned_trips(route_id, stop_id, janela)` | GTFS (`stop_times`, `trips`, `calendar`) | horários planejados, headway planejado |
-| `get_vehicle_positions(route_id, janela)` | GPS | posições e horários de cada veículo da linha |
+As tools do desenho original (**SQL executer** e **Document Reader**) viram a base das tools abaixo.
+
+| Tool | Implementação | Retorna |
+|------|---------------|---------|
+| `get_planned_trips(route_id, stop_id, janela)` | SQL parametrizado sobre o GTFS no Postgres | horários planejados, headway planejado |
+| `get_vehicle_positions(route_id, janela)` | Redis (últimos minutos) ou Postgres (histórico) | posições e horários de cada veículo da linha |
 | `get_predictions(route_id, stop_id)` | modelo de previsão | próximas chegadas previstas |
-| `run_official_metric(nome, params)` | script de medição oficial | headway real, pontualidade, comboio etc. |
-| `get_reference_table(metrica)` | tabelas oficiais | limites contratuais (usado pelo Auditor) |
+| `get_official_metrics(route_id, janela)` | tabelas pré-calculadas pelo pipeline com o script oficial (ou execução sob demanda no Worker) | headway real, pontualidade, comboio etc. |
+| `get_street_events(lat, lon, raio, janela)` | PostGIS sobre os eventos da via (o "advents street") | obras, acidentes, alagamentos perto do trecho: explicam a causa do atraso |
+| `get_reference_table(metrica)` | **Document Reader** | limites contratuais (usado pelo Auditor) |
+| `sql_query(sql)` | **SQL executer** com proteção | consultas livres, só para o Agente Analista |
 
-### Roteador de severidade (exemplo de regra; ajustar aos limites oficiais)
+Proteção do **SQL executer** (o LLM nunca escreve SQL com poder de alterar dados):
+- usuário do Postgres **somente leitura**, com acesso só a um schema de views (`analytics`);
+- `statement_timeout` curto e `LIMIT` obrigatório;
+- os agentes do grafo do relato usam as tools parametrizadas; SQL livre fica só com o Analista.
+
+### 2.3 Roteador de severidade (exemplo de regra; ajustar aos limites oficiais)
 
 ```text
 CRITICO se qualquer um:
@@ -180,28 +246,41 @@ ROTINA caso contrário
 ```mermaid
 sequenceDiagram
     autonumber
-    actor Cid as Cidadão (simulador)
-    participant API as Backend (FastAPI)
-    participant G as Grafo LangGraph
-    participant T as Tools (GTFS/GPS/Previsão/Script)
-    actor Op as Operador (painel)
+    actor Cid as Cidadão (WhatsApp)
+    participant W as WAHA
+    participant R as REST Open API
+    participant Q as Fila (Procrastinate)
+    participant K as Worker (LangGraph)
+    participant PG as Postgres
+    participant RD as Redis
+    participant WS as WS API
+    actor Op as Operador (dashboard)
 
-    Cid->>API: áudio "o 474 não passa há 40 min" + foto do ponto
-    API->>G: invoke(thread_id = id do relato)
-    G->>G: Triagem → linha 474, ponto X, urgência alta
-    G->>T: get_planned_trips / get_vehicle_positions / run_official_metric
-    T-->>G: headway planejado 10 min, real 38 min, 3 ônibus em comboio
-    G->>G: Auditor confere → OK
-    G->>G: Severidade = CRÍTICO → propõe "despachar reserva"
-    G-->>API: interrupt(payload com resumo + evidência)
-    API-->>Op: card novo no painel (WebSocket/SSE)
-    API-->>Cid: "Recebemos, estamos verificando com a central"
-    Op->>API: Aprovar (ou editar / rejeitar) + comentário
-    API->>G: Command(resume = decisão)
-    G->>G: grava log + registro operacional
-    G->>T: get_predictions (atualizada)
-    G-->>API: mensagem final
-    API-->>Cid: "Confirmado atraso. Ônibus extra liberado, chega em ~7 min"
+    Cid->>W: áudio "o 474 não passa há 40 min" + foto do ponto
+    W->>R: webhook "message" (chatId, mídia)
+    R->>PG: grava denúncia (relato_id)
+    R->>Q: enfileira job(relato_id)
+    R-->>W: sendText "Recebemos, estamos verificando"
+    W-->>Cid: "Recebemos, estamos verificando"
+    Q->>K: job
+    K->>K: Triagem (Gemini) → linha 474, ponto X, urgência alta
+    K->>PG: tools: GTFS, métricas oficiais, eventos na via
+    K->>RD: tool: posições recentes
+    K->>K: Auditor OK → severidade CRÍTICO → propõe "despachar reserva"
+    K->>PG: interrupt() salva estado no checkpointer
+    K->>RD: publish "caso_pendente"
+    RD->>WS: evento
+    WS-->>Op: card novo no dashboard (WebSocket)
+    Op->>R: POST decisão (aprovar / editar / rejeitar)
+    R->>PG: grava no log auditável
+    R->>Q: enfileira resume(relato_id, decisão)
+    Q->>K: job
+    K->>K: Command(resume=decisão) → executa → Comunicador
+    K->>W: sendText (resposta + previsão corrigida)
+    W-->>Cid: "Confirmado atraso. Ônibus extra liberado, chega em ~7 min"
+    K->>RD: publish "caso_resolvido"
+    RD->>WS: evento
+    WS-->>Op: card sai da fila
 ```
 
 ---
@@ -211,7 +290,8 @@ sequenceDiagram
 ```python
 class EstadoRelato(TypedDict):
     # entrada
-    relato_id: str
+    relato_id: str                  # também é o thread_id do LangGraph
+    chat_id: str                    # chatId do WAHA, para responder ao cidadão
     mensagem_bruta: dict            # texto, url_audio, url_foto, timestamp, geo
     # triagem
     relato: RelatoEstruturado       # linha, local, problema, urgencia, confianca
@@ -235,30 +315,60 @@ class EstadoRelato(TypedDict):
 
 ---
 
-## 5. Como o HITL funciona no LangGraph
+## 5. HITL e integração com o WhatsApp
 
-1. Compilar o grafo com checkpointer: `graph.compile(checkpointer=SqliteSaver(...))`.
-2. No nó HITL, chamar `decisao = interrupt({"resumo": ..., "evidencia": ..., "acao": ...})`. O grafo para e o estado fica salvo pelo `thread_id`.
-3. O backend lista os threads pausados; é isso que o painel do operador mostra.
-4. Quando o operador clica, o backend chama `graph.invoke(Command(resume=decisao), config={"configurable": {"thread_id": ...}})` e o grafo continua do ponto onde parou.
-5. Log auditável: tabela append-only `decisoes(relato_id, operador, acao_proposta, acao_final, decisao, comentario, timestamp, hash_evidencias)`.
+### 5.1 HITL com fila
+
+1. O grafo é compilado com o checkpointer do Postgres: `graph.compile(checkpointer=PostgresSaver(...))` (pacote `langgraph-checkpoint-postgres`).
+2. No nó HITL, `decisao = interrupt({"resumo": ..., "evidencia": ..., "acao": ...})`. O grafo para, o estado fica salvo no Postgres pelo `thread_id` e o Worker fica livre para outros jobs.
+3. O Worker publica `caso_pendente` no Redis; a WS API repassa ao dashboard.
+4. O operador decide → REST grava no log e enfileira um job `resume`.
+5. Qualquer réplica do Worker pega o job e chama `graph.invoke(Command(resume=decisao), config={"configurable": {"thread_id": relato_id}})`.
+6. Log auditável: tabela append-only `decisoes(relato_id, operador, acao_proposta, acao_final, decisao, comentario, timestamp, hash_evidencias)`.
 
 Extras que valem pontos:
-- **Timeout:** se o operador não responder em N minutos, escalar ou mandar ao cidadão uma resposta provisória.
+- **Timeout:** se o operador não responder em N minutos, um job agendado escala o caso ou manda ao cidadão uma resposta provisória.
 - **Diferença proposta × final:** o log mostra o que a IA sugeriu e o que o humano decidiu. É uma métrica de confiança.
+
+### 5.2 WAHA
+
+- Roda como container na VM (imagem `devlikeapro/waha`), com uma sessão pareada por QR code a um **número dedicado** do projeto.
+- **Entrada:** o WAHA manda um webhook (evento `message`) para `POST /webhooks/waha` da REST API, com `chatId`, texto e, se houver, a mídia (áudio/foto).
+- **Saída:** o Worker chama a API do WAHA (`sendText`, e opcionalmente `sendImage`) com o `chatId` guardado no estado.
+- **Roteamento da conversa:** se o `chatId` tem um thread pausado esperando esclarecimento, o webhook enfileira um `resume`; senão, cria uma denúncia nova.
+- O webhook trafega só dentro da rede do docker compose (WAHA → REST), sem exposição pública.
+- O painel e a API do WAHA ficam fechados (API key do WAHA + sem porta pública).
+
+Pontos de atenção:
+- O WAHA usa uma API não oficial do WhatsApp; existe risco de bloqueio do número. Usar número dedicado, nunca pessoal.
+- Confirmar na documentação qual versão (Core gratuita ou Plus) e qual engine baixam **mídia** (áudio e foto) no nosso cenário. Isso decide se a entrada multimodal funciona com a versão gratuita.
+- **Plano B para a banca:** manter um simulador web simples que chama o mesmo `POST /webhooks/waha` com o mesmo formato de payload, caso o WhatsApp falhe na hora.
 
 ---
 
-## 6. Stack sugerida (mínima para hackathon)
+## 6. Ingestão de dados (o "orquestrador")
 
-| Parte | Escolha |
-|-------|---------|
-| Backend | FastAPI + LangGraph + SQLite (checkpointer, log e tabelas do dashboard) |
-| LLM multimodal | modelo com visão + saída estruturada; STT para o áudio |
-| Dados | pandas/duckdb sobre os arquivos GTFS/GPS do hackathon |
-| Front | uma app web com duas áreas: simulador de WhatsApp e dashboard COR/SMTR (3 abas), atualizadas por SSE/WebSocket |
-| Mapa | Leaflet ou MapLibre com tiles OpenStreetMap; shapes das linhas vindos do `shapes.txt` do GTFS |
-| Demo | 2 ou 3 cenários pré-gravados (rotina, comboio crítico, relato incompleto), para o fluxo não depender de sorte |
+Os scripts de injeção leem os dados abertos (GTFS, GPS da frota, trajetos, adversidades da via) e gravam no Postgres da VM. Também rodam o **script de medição oficial** periodicamente e salvam as métricas prontas, para o Worker só consultar.
+
+| | Cloud Composer (Airflow gerenciado) | Cloud Run functions + Cloud Scheduler |
+|---|---|---|
+| O que é | DAGs Python com dependências, retries e backfill | uma função Python por script, disparada por agendamento |
+| Bom para | pipelines com várias etapas encadeadas e reprocessamento histórico | jobs simples e independentes (baixar GTFS, puxar GPS, recalcular métricas) |
+| Custo | alto mesmo parado (ambiente sempre ligado) | paga por execução, quase zero no hackathon |
+| Tempo para subir | ~20-30 min para criar o ambiente | minutos |
+
+**Recomendação para o hackathon:** Cloud Run functions + Cloud Scheduler. Os scripts são escritos como funções Python puras, então dá para migrar para DAGs do Composer depois, se o projeto continuar.
+
+Jobs previstos:
+
+| Job | Frequência | Grava em |
+|-----|------------|----------|
+| `carregar_gtfs` | diário (ou uma vez, se for estático) | `gtfs.*` (routes, trips, stop_times, stops, shapes, calendar) |
+| `ingerir_gps` | a cada 1-5 min (histórico; o tempo real fica com o Bus checker) | `gps.posicoes` |
+| `ingerir_eventos_via` | a cada 5-15 min | `eventos.via` |
+| `calcular_metricas_oficiais` | a cada 15 min + diário | `analytics.metricas_*` |
+
+Rede: as functions alcançam o Postgres da VM pelo **IP interno**, via Direct VPC egress (ou Serverless VPC Access connector). A porta 5432 nunca fica pública.
 
 ---
 
@@ -303,14 +413,15 @@ flowchart LR
 
 **Aba 1: Fila de decisões (HITL + histórico)**
 - Cards dos threads pausados no `interrupt()`, ordenados por severidade e por número de relatos agrupados.
-- Cada card mostra: resumo técnico, métricas com origem (tool + valores), evidência do cidadão (foto, transcrição do áudio), ação proposta e parecer do Auditor.
+- Cada card mostra: resumo técnico, métricas com origem (tool + valores), evidência do cidadão (foto, transcrição do áudio), eventos na via próximos, ação proposta e parecer do Auditor.
 - Botões: **Aprovar**, **Editar ação**, **Rejeitar** (comentário obrigatório ao editar ou rejeitar).
 - Sub-aba **Histórico**: o log auditável, com o filtro "IA propôs X, humano decidiu Y".
 - Indicadores no topo: casos pendentes, tempo médio até a decisão, taxa de aprovação sem edição.
 
 **Aba 2: Mapa ao vivo**
 - Traçado da linha (GTFS `shapes.txt`) e paradas.
-- Posição dos ônibus (GPS), com destaque para veículos em comboio e trechos com buraco de headway.
+- Posição dos ônibus (Bus checker → Redis → WebSocket), com destaque para veículos em comboio e trechos com buraco de headway.
+- Eventos na via (Advents checker): obras, acidentes, alagamentos.
 - Pinos dos relatos dos cidadãos (cor = urgência; tamanho = quantidade de relatos agrupados).
 - Clicar num pino ou num alerta abre o card correspondente da Aba 1.
 - Filtro por linha e por janela de tempo (com o "relógio simulado", se os dados forem históricos).
@@ -323,7 +434,7 @@ flowchart LR
 
 ### 7.3 Agente Analista (6º agente)
 
-Roda num grafo separado do relato: sob demanda (botão "gerar análise") ou agendado (ex.: fim do dia). Não pausa nada e não toma ação; só gera texto para a Aba 3.
+Roda no Worker, num grafo separado do relato: sob demanda (botão "gerar análise" → job na fila) ou agendado (ex.: fim do dia). Não pausa nada e não toma ação; só gera texto para a Aba 3.
 
 ```mermaid
 flowchart LR
@@ -333,11 +444,11 @@ flowchart LR
 
     Q["Pergunta ou agendamento<br/>ex.: 'linhas críticas da semana'"]:::rule
     AN["Agente Analista<br/>(tool calling)"]:::agent
-    T1[("query_relatos_agregados")]:::data
-    T2[("run_official_metric<br/>janela histórica")]:::data
-    T3[("get_reference_table")]:::data
+    T1[("sql_query<br/>(SQL executer, só leitura)")]:::data
+    T2[("get_official_metrics<br/>janela histórica")]:::data
+    T3[("get_reference_table<br/>(Document Reader)")]:::data
     CHK{"Checagem: todo número<br/>tem tool_call_id?"}:::rule
-    OUT["Insight salvo no banco<br/>→ Aba 3"]:::rule
+    OUT["Insight salvo no Postgres<br/>→ Aba 3"]:::rule
 
     Q --> AN
     AN -.-> T1 & T2 & T3
@@ -350,31 +461,40 @@ Exemplo de insight:
 
 > A linha 474 teve buraco de headway entre 7h e 8h em 4 dos últimos 5 dias úteis (headway real médio de 31 min contra 10 min planejados), com 23 relatos de cidadãos no mesmo período. Sugestão: revisar a grade da manhã com a operadora.
 
-Mesma regra de ouro: os números vêm de `run_official_metric` e `query_relatos_agregados`; o LLM só redige e sugere. A checagem de origem é código, como no Auditor.
-
 ### 7.4 De onde vem cada dado
 
 | Elemento do dashboard | Fonte | Quem grava |
 |-----------------------|-------|------------|
-| Cards pendentes | checkpointer do LangGraph (threads em `interrupt`) | grafo do relato |
-| Histórico de decisões | tabela `decisoes` | nó HITL |
-| Pinos de relatos | tabela `relatos` (+ `cluster_id`) | Triagem + Agrupar |
-| Posição dos ônibus | GPS (direto, ou via `get_vehicle_positions`) | dados oficiais |
-| Alertas de comboio/buraco | tabela `diagnosticos` | Investigador + Auditor |
-| Ranking e heatmap | script oficial sobre janela histórica + `relatos` | job agregador |
-| Cards de insight | tabela `insights` | Agente Analista |
+| Cards pendentes | checkpointer do LangGraph no Postgres (threads em `interrupt`) | Worker |
+| Histórico de decisões | tabela `decisoes` | REST API (rota de decisão) |
+| Pinos de relatos | tabela `relatos` (+ `cluster_id`) | REST (CRUD) + Worker (Triagem/Agrupar) |
+| Posição dos ônibus | Redis | Bus checker (WS API) |
+| Eventos na via | Redis (recentes) + `eventos.via` | Advents checker + pipeline |
+| Alertas de comboio/buraco | `diagnosticos` + Bus checker | Worker + WS API |
+| Ranking e heatmap | `analytics.metricas_*` + `relatos` | pipeline de ingestão |
+| Cards de insight | tabela `insights` | Agente Analista (Worker) |
 
-### 7.5 Endpoints do backend para o dashboard
+### 7.5 Rotas
+
+**REST Open API**
 
 | Método | Rota | Uso |
 |--------|------|-----|
+| POST | `/webhooks/waha` | entrada do WhatsApp |
+| GET/POST/PATCH | `/denuncias` | CRUD de denúncias |
+| GET | `/eventos-via?lat=&lon=&raio=` | query advents street |
 | GET | `/dashboard/pendentes` | cards da Aba 1 |
-| POST | `/dashboard/decisao/{relato_id}` | aprovar/editar/rejeitar → `Command(resume=...)` |
+| POST | `/dashboard/decisao/{relato_id}` | aprovar/editar/rejeitar → enfileira `resume` |
 | GET | `/dashboard/historico` | log auditável |
-| GET | `/dashboard/mapa?linha=&inicio=&fim=` | veículos, relatos e alertas |
 | GET | `/dashboard/ranking?periodo=` | Aba 3 |
-| POST | `/dashboard/insights/gerar` | dispara o Agente Analista |
-| GET | `/dashboard/stream` | SSE: novos casos, novas decisões, posições |
+| POST | `/dashboard/insights/gerar` | enfileira o Agente Analista |
+
+**WS API**
+
+| Canal | Mensagens |
+|-------|-----------|
+| `ws /ws/operador` | `caso_pendente`, `caso_resolvido`, `etapa_grafo` (para mostrar o agente "pensando"), `alerta_comboio` |
+| `ws /ws/mapa?linha=` | `posicoes`, `eventos_via`, `relato_novo` |
 
 ### 7.6 Cuidado com o escopo
 
@@ -386,13 +506,95 @@ O dashboard não pode virar um segundo produto e roubar tempo do fluxo principal
 
 ---
 
-## 8. Perguntas em aberto
+## 8. Deploy na GCP
 
+```mermaid
+flowchart TB
+    classDef gcp fill:#e8f0fe,stroke:#1a73e8,color:#000
+    classDef svc fill:#fff3e0,stroke:#ef6c00,color:#000
+    classDef store fill:#ede7f6,stroke:#5e35b1,color:#000
+
+    USER["Operador / júri<br/>(navegador)"]
+    ZAP["WhatsApp"]
+
+    subgraph GCP["Projeto GCP"]
+        subgraph VPC["VPC"]
+            subgraph VM["VM Compute Engine: docker compose"]
+                CADDY["Caddy<br/>HTTPS + reverse proxy<br/>(únicas portas: 80/443)"]:::svc
+                FRONT["dashboard (estático)"]:::svc
+                API["rest-api"]:::svc
+                WSAPI["ws-api"]:::svc
+                WK["worker (N réplicas)"]:::svc
+                WAHA["waha"]:::svc
+                PG[("postgres + postgis<br/>disco persistente")]:::store
+                RD[("redis")]:::store
+            end
+            FN["Cloud Run functions<br/>(ingestão)"]:::gcp
+        end
+        SCH["Cloud Scheduler"]:::gcp
+        SM["Secret Manager"]:::gcp
+        VX["Vertex AI (Gemini)"]:::gcp
+    end
+
+    USER --> CADDY
+    CADDY --> FRONT & API & WSAPI
+    ZAP <--> WAHA
+    API & WSAPI & WK --> PG & RD
+    WK --> VX
+    WK --> WAHA
+    SCH --> FN -->|IP interno| PG
+    VM -.->|lê na inicialização| SM
+```
+
+| Item | Proposta |
+|------|----------|
+| VM | Compute Engine, Ubuntu LTS, `e2-standard-4` (4 vCPU, 16 GB) como ponto de partida; Docker + docker compose |
+| Containers | `caddy`, `rest-api`, `ws-api`, `worker`, `waha`, `postgres` (imagem PostGIS), `redis`, `dashboard` |
+| Imagem Python | uma imagem base comum; cada serviço muda só o comando (`uvicorn ...`, `procrastinate worker`, etc.) |
+| HTTPS | Caddy com certificado automático; precisa de um domínio (ou um nome via sslip.io/nip.io apontando para o IP estático da VM) |
+| Firewall | só 80/443 abertos; SSH via IAP; Postgres, Redis e WAHA sem porta pública |
+| Gemini | Vertex AI autenticado pela service account da VM (sem API key no código) |
+| Segredos | Secret Manager (senha do Postgres, API key do WAHA), carregados num `.env` na inicialização |
+| Dados persistentes | disco persistente para o volume do Postgres e da sessão do WAHA; snapshot agendado do disco |
+| Ingestão | Cloud Run functions + Cloud Scheduler, com Direct VPC egress para o IP interno da VM |
+
+---
+
+## 9. Stack resumida
+
+| Camada | Pacotes |
+|--------|---------|
+| APIs | FastAPI, Uvicorn, Pydantic, websockets |
+| Agentes | LangGraph, `langgraph-checkpoint-postgres`, LangChain, `langchain-google-vertexai` |
+| Fila | Procrastinate (Postgres) |
+| Banco | Postgres + PostGIS, SQLAlchemy ou psycopg 3, Alembic para migrações |
+| Cache / realtime | Redis (`redis-py` asyncio, pub/sub) |
+| Dados | pandas ou polars, GeoPandas/Shapely se precisar, script de medição oficial |
+| WhatsApp | WAHA (container) + `httpx` para chamar a API |
+| Ingestão | Cloud Run functions (Python) + Cloud Scheduler; Composer como alternativa |
+| Infra | Docker Compose na VM, Caddy, Secret Manager |
+
+---
+
+## 10. Perguntas em aberto
+
+**Dados**
 - [ ] Qual o formato exato dos dados do hackathon (GTFS estático? GPS em CSV ou API? janela de datas)?
-- [ ] O script de medição oficial roda como função Python ou CLI? Quais métricas ele devolve?
+- [ ] O script de medição oficial roda como função Python ou CLI? Quais métricas ele devolve? Dá para rodar dentro das functions?
 - [ ] Os dados são históricos? Se sim, a demo precisa de um "relógio simulado" para que "agora" caia numa janela com dados.
 - [ ] Quais limiares oficiais definem comboio e descumprimento de contrato?
-- [ ] Qual o catálogo de ações que o operador pode aprovar?
+- [ ] Qual a fonte dos eventos na via ("advents street") e com que frequência atualiza?
 - [ ] O GTFS traz `shapes.txt` e `agency` (operadora/consórcio)? Isso define o mapa e a visão por operadora.
 - [ ] Quanto histórico de GPS temos? Define se o ranking e o heatmap da Aba 3 são viáveis com dados reais.
+
+**Produto**
+- [ ] Qual o catálogo de ações que o operador pode aprovar?
 - [ ] Confirmar com quem conhece a operação o que COR e SMTR de fato precisam ver (as divisões da seção 7.1 são hipótese).
+
+**Técnicas**
+- [ ] WAHA Core ou Plus? Confirmar suporte a receber áudio e foto na versão/engine escolhida.
+- [ ] Número de WhatsApp dedicado para a demo.
+- [ ] Composer ou Cloud Run functions? (recomendação: functions)
+- [ ] Fila: Procrastinate (Postgres, como o pg-boss do desenho) ou arq/RQ (Redis)? (recomendação: Procrastinate)
+- [ ] Front do dashboard: o requisito "tudo em Python" vale também para o front? Se sim, NiceGUI lida bem com tempo real; se não, uma página estática com Leaflet/MapLibre servida pelo Caddy.
+- [ ] Domínio para o HTTPS.
