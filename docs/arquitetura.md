@@ -574,7 +574,7 @@ flowchart TB
 | Item | Proposta |
 |------|----------|
 | VM | Compute Engine, Ubuntu LTS, `e2-standard-4` (4 vCPU, 16 GB) como ponto de partida; Docker + docker compose |
-| Containers | `caddy`, `rest-api`, `ws-api`, `worker`, `waha`, `postgres` (imagem PostGIS), `redis`, `dashboard` |
+| Containers | os serviços do `compose.yaml` (ver 8.1): `caddy`, `rest-api`, `ws-api`, `worker`, `waha`, `postgres` (imagem PostGIS), `redis`, `dashboard`, mais `migrate` e `ingestao` |
 | Imagem Python | uma imagem base comum para os serviços Python; cada serviço muda só o comando (`uvicorn ...`, `procrastinate worker`, etc.) |
 | Imagem do front | Node LTS com o build `output: "standalone"` do Next.js, rodando `node server.js` atrás do Caddy |
 | HTTPS | Caddy com certificado automático; precisa de um domínio (ou um nome via sslip.io/nip.io apontando para o IP estático da VM) |
@@ -583,6 +583,112 @@ flowchart TB
 | Segredos | Secret Manager (senha do Postgres, API key do WAHA), carregados num `.env` na inicialização |
 | Dados persistentes | disco persistente para o volume do Postgres e da sessão do WAHA; snapshot agendado do disco |
 | Ingestão | Cloud Run functions + Cloud Scheduler, com Direct VPC egress para o IP interno da VM |
+
+### 8.1 Docker Compose (local e VM)
+
+**Requisito: o sistema inteiro sobe com `docker compose`.** O mesmo `compose.yaml` roda no notebook de qualquer pessoa do time e na VM. A diferença entre os dois fica só em variáveis de ambiente e num arquivo de override.
+
+```mermaid
+flowchart LR
+    classDef svc fill:#fff3e0,stroke:#ef6c00,color:#000
+    classDef store fill:#ede7f6,stroke:#5e35b1,color:#000
+    classDef job fill:#e8f5e9,stroke:#2e7d32,color:#000
+
+    subgraph PUB["rede: edge"]
+        CADDY["caddy :80/:443"]:::svc
+    end
+    subgraph INT["rede: interna"]
+        DASH["dashboard (Next.js)"]:::svc
+        API["rest-api"]:::svc
+        WS["ws-api"]:::svc
+        WK["worker"]:::svc
+        WAHA["waha"]:::svc
+        MIG["migrate (one-shot)"]:::job
+        ING["ingestao (profile)"]:::job
+        PG[("postgres + postgis")]:::store
+        RD[("redis")]:::store
+    end
+
+    CADDY --> DASH & API & WS
+    MIG --> PG
+    API & WS & WK & ING --> PG
+    API & WS & WK --> RD
+    WAHA -->|webhook| API
+    WK --> WAHA
+```
+
+| Serviço | Imagem / build | Comando | Depende de | Volume | Porta exposta |
+|---------|----------------|---------|------------|--------|---------------|
+| `postgres` | `postgis/postgis` | padrão | — | `pgdata` | nenhuma (só em dev, opcional) |
+| `redis` | `redis` | padrão | — | — | nenhuma |
+| `migrate` | build `./backend` | `alembic upgrade head` + schema da fila (Procrastinate) | `postgres` saudável | — | — |
+| `rest-api` | build `./backend` | `uvicorn rest_api.main:app` | `migrate` concluído, `redis` | — | via Caddy |
+| `ws-api` | build `./backend` | `uvicorn ws_api.main:app` | `migrate` concluído, `redis` | — | via Caddy |
+| `worker` | build `./backend` | `procrastinate worker` (roda o LangGraph) | `migrate` concluído, `redis`, `waha` | — | nenhuma |
+| `waha` | `devlikeapro/waha` | padrão | — | `waha-sessions` | nenhuma (painel só em dev) |
+| `dashboard` | build `./frontend` | `node server.js` | `rest-api`, `ws-api` | — | via Caddy |
+| `caddy` | `caddy` | `Caddyfile` | `dashboard`, `rest-api`, `ws-api` | `caddy-data` | **80/443** |
+| `ingestao` | build `./ingestao` | roda os jobs de carga uma vez ou em loop | `migrate` concluído | — | — |
+
+Regras:
+- **Uma imagem Python para os 4 serviços de backend** (`migrate`, `rest-api`, `ws-api`, `worker`); muda só o `command`.
+- **Healthchecks** em `postgres` (`pg_isready`), `redis` (`redis-cli ping`) e nas APIs (`/health`), com `depends_on: condition: service_healthy` / `service_completed_successfully` para a ordem de subida ficar certa.
+- **Duas redes:** `edge` (só o Caddy) e `interna` (todo o resto). Só o Caddy publica porta.
+- **Escala do worker:** `docker compose up --scale worker=3`.
+- **`restart: unless-stopped`** em tudo que é serviço de longa duração.
+
+Caddy roteando por caminho:
+
+| Caminho | Destino |
+|---------|---------|
+| `/api/*` | `rest-api` |
+| `/ws/*` | `ws-api` (WebSocket) |
+| `/*` | `dashboard` |
+
+#### Ingestão dentro e fora do compose
+
+Os scripts de ingestão ficam num pacote Python único (`ingestao/`) com uma função por job. Esse mesmo código roda de dois jeitos:
+
+| Ambiente | Como roda |
+|----------|-----------|
+| Local / demo | serviço `ingestao` no compose, ativado por profile: `docker compose --profile ingestao up` (carga inicial + loop periódico) |
+| GCP | o mesmo pacote empacotado em Cloud Run functions disparadas pelo Cloud Scheduler (ou DAGs do Composer) |
+
+Assim ninguém precisa da GCP para desenvolver, e a demo pode rodar inteira na VM mesmo se as functions não estiverem prontas.
+
+#### Arquivos
+
+```text
+compose.yaml              # serviços, redes, volumes, healthchecks
+compose.override.yaml     # dev: hot reload, portas do postgres/waha abertas, volumes de código
+compose.prod.yaml         # VM: sem portas extras, Caddy com domínio real
+.env.example              # todas as variáveis (sem valores secretos)
+Caddyfile
+backend/Dockerfile        # imagem Python única
+frontend/Dockerfile       # Next.js standalone
+ingestao/Dockerfile
+```
+
+Comandos:
+
+```bash
+docker compose up -d
+```
+
+```bash
+docker compose -f compose.yaml -f compose.prod.yaml up -d
+```
+
+#### Diferenças entre local e VM
+
+| | Local | VM |
+|---|---|---|
+| Arquivos | `compose.yaml` + `compose.override.yaml` (automático) | `compose.yaml` + `compose.prod.yaml` |
+| Gemini | API key do Gemini no `.env` local **ou** credenciais do gcloud montadas no container | Vertex AI pela service account da VM |
+| Segredos | `.env` local (fora do git) | `.env` gerado a partir do Secret Manager |
+| HTTPS | `http://localhost` | Caddy com certificado automático |
+| WhatsApp | WAHA pareado com o número de teste, ou só o `/simulador` | WAHA pareado com o número da demo |
+| Código | volumes montados + hot reload | imagens construídas |
 
 ---
 
@@ -599,7 +705,7 @@ flowchart TB
 | Front | Next.js, TypeScript, shadcn/ui, Tailwind, TanStack Query, react-leaflet ou MapLibre |
 | WhatsApp | WAHA (container) + `httpx` para chamar a API |
 | Ingestão | Cloud Run functions (Python) + Cloud Scheduler; Composer como alternativa |
-| Infra | Docker Compose na VM, Caddy, Secret Manager |
+| Infra | Docker Compose (local e na VM), Caddy, Secret Manager |
 
 ---
 
