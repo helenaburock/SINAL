@@ -7,9 +7,9 @@ O SINAL é um canal no WhatsApp entre quem anda de ônibus no Rio e quem opera o
 | | |
 |---|---|
 | **Time** | [Nome do time] |
-| **Integrantes** | [Nome 1], [Nome 2], [Nome 3], [Nome 4] |
+| **Integrantes** | Helena Burock, Eduardo Sodré, Fernando Oliveira, Bruno Levy |
 | **Trilha** | Prefeitura do Rio · Monitor Inteligente da Mobilidade (Desafio 10 da SMTR) |
-| **Deploy** | [link do deploy] |
+| **Deploy** | [https://projects-handmade-vpn-acknowledge.trycloudflare.com/telemetria](https://projects-handmade-vpn-acknowledge.trycloudflare.com/telemetria) |
 | **Vídeo demo** | [link, opcional] |
 
 ---
@@ -190,12 +190,12 @@ São 54 testes, cobrindo triagem, agentes, webhook do WAHA, consulta de ônibus 
 
 ## Como testar (para o júri)
 
-> [Preencher com o link do deploy.]
+> Deploy: https://projects-handmade-vpn-acknowledge.trycloudflare.com. As telas abaixo estão todas nesse endereço.
 
-1. **Consulta:** abra [link]/onibus, ou mande no WhatsApp do SINAL, algo como "quando o 483 chega na Rio Branco?". A resposta sai sozinha, com os números medidos no GPS.
-2. **Denúncia:** abra [link]/simulador e mande "o 474 não passa há 40 min no ponto da Rio Branco", com ou sem foto. Se faltar algo, o SINAL pergunta.
-3. **Decisão humana:** abra [link]/operacao. A denúncia aparece na fila com diagnóstico, parecer do auditor e ação sugerida. Aprove, edite ou rejeite, e veja a resposta chegar na conversa do simulador.
-4. **Painel:** abra [link]/telemetria para ver a frota ao vivo e as respostas dadas.
+1. **Consulta:** abra [/onibus](https://projects-handmade-vpn-acknowledge.trycloudflare.com/onibus), ou mande no WhatsApp do SINAL, algo como "quando o 483 chega na Rio Branco?". A resposta sai sozinha, com os números medidos no GPS.
+2. **Denúncia:** abra [/simulador](https://projects-handmade-vpn-acknowledge.trycloudflare.com/simulador) e mande "o 474 não passa há 40 min no ponto da Rio Branco", com ou sem foto. Se faltar algo, o SINAL pergunta.
+3. **Decisão humana:** abra [/operacao](https://projects-handmade-vpn-acknowledge.trycloudflare.com/operacao). A denúncia aparece na fila com diagnóstico, parecer do auditor e ação sugerida. Aprove, edite ou rejeite, e veja a resposta chegar na conversa do simulador.
+4. **Painel:** abra [/telemetria](https://projects-handmade-vpn-acknowledge.trycloudflare.com/telemetria) para ver a frota ao vivo e as respostas dadas.
 
 Acesso de demonstração, se houver: enviado aos jurados por canal privado.
 
