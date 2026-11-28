@@ -545,7 +545,8 @@ flowchart TB
     subgraph GCP["Projeto GCP"]
         subgraph VPC["VPC"]
             subgraph VM["VM Compute Engine: docker compose"]
-                CADDY["Caddy<br/>HTTPS + reverse proxy<br/>(únicas portas: 80/443)"]:::svc
+                NGINX["Nginx<br/>reverse proxy + HTTPS<br/>(únicas portas: 80/443)"]:::svc
+                CERT["certbot<br/>(renova o certificado)"]:::svc
                 FRONT["dashboard<br/>Next.js + shadcn/ui"]:::svc
                 API["rest-api"]:::svc
                 WSAPI["ws-api"]:::svc
@@ -561,8 +562,9 @@ flowchart TB
         VX["Vertex AI (Gemini)"]:::gcp
     end
 
-    USER --> CADDY
-    CADDY --> FRONT & API & WSAPI
+    USER --> NGINX
+    NGINX --> FRONT & API & WSAPI
+    CERT -.->|certificado| NGINX
     ZAP <--> WAHA
     API & WSAPI & WK --> PG & RD
     WK --> VX
@@ -574,10 +576,10 @@ flowchart TB
 | Item | Proposta |
 |------|----------|
 | VM | Compute Engine, Ubuntu LTS, `e2-standard-4` (4 vCPU, 16 GB) como ponto de partida; Docker + docker compose |
-| Containers | os serviços do `compose.yaml` (ver 8.1): `caddy`, `rest-api`, `ws-api`, `worker`, `waha`, `postgres` (imagem PostGIS), `redis`, `dashboard`, mais `migrate` e `ingestao` |
+| Containers | os serviços do `compose.yaml` (ver 8.1): `nginx`, `rest-api`, `ws-api`, `worker`, `waha`, `postgres` (imagem PostGIS), `redis`, `dashboard`, mais `migrate`, `certbot` e `ingestao` |
 | Imagem Python | uma imagem base comum para os serviços Python; cada serviço muda só o comando (`uvicorn ...`, `procrastinate worker`, etc.) |
-| Imagem do front | Node LTS com o build `output: "standalone"` do Next.js, rodando `node server.js` atrás do Caddy |
-| HTTPS | Caddy com certificado automático; precisa de um domínio (ou um nome via sslip.io/nip.io apontando para o IP estático da VM) |
+| Imagem do front | Node LTS com o build `output: "standalone"` do Next.js, rodando `node server.js` atrás do Nginx |
+| HTTPS | Nginx terminando o TLS com certificado Let's Encrypt emitido e renovado por um container `certbot`; precisa de um domínio (ou um nome via sslip.io/nip.io apontando para o IP estático da VM) |
 | Firewall | só 80/443 abertos; SSH via IAP; Postgres, Redis e WAHA sem porta pública |
 | Gemini | Vertex AI autenticado pela service account da VM (sem API key no código) |
 | Segredos | Secret Manager (senha do Postgres, API key do WAHA), carregados num `.env` na inicialização |
@@ -595,7 +597,8 @@ flowchart LR
     classDef job fill:#e8f5e9,stroke:#2e7d32,color:#000
 
     subgraph PUB["rede: edge"]
-        CADDY["caddy :80/:443"]:::svc
+        NGINX["nginx :80/:443"]:::svc
+        CERT["certbot"]:::job
     end
     subgraph INT["rede: interna"]
         DASH["dashboard (Next.js)"]:::svc
@@ -609,7 +612,8 @@ flowchart LR
         RD[("redis")]:::store
     end
 
-    CADDY --> DASH & API & WS
+    NGINX --> DASH & API & WS
+    CERT -.-> NGINX
     MIG --> PG
     API & WS & WK & ING --> PG
     API & WS & WK --> RD
@@ -622,28 +626,90 @@ flowchart LR
 | `postgres` | `postgis/postgis` | padrão | — | `pgdata` | nenhuma (só em dev, opcional) |
 | `redis` | `redis` | padrão | — | — | nenhuma |
 | `migrate` | build `./backend` | `alembic upgrade head` + schema da fila (Procrastinate) | `postgres` saudável | — | — |
-| `rest-api` | build `./backend` | `uvicorn rest_api.main:app` | `migrate` concluído, `redis` | — | via Caddy |
-| `ws-api` | build `./backend` | `uvicorn ws_api.main:app` | `migrate` concluído, `redis` | — | via Caddy |
+| `rest-api` | build `./backend` | `uvicorn rest_api.main:app` | `migrate` concluído, `redis` | — | via Nginx |
+| `ws-api` | build `./backend` | `uvicorn ws_api.main:app` | `migrate` concluído, `redis` | — | via Nginx |
 | `worker` | build `./backend` | `procrastinate worker` (roda o LangGraph) | `migrate` concluído, `redis`, `waha` | — | nenhuma |
 | `waha` | `devlikeapro/waha` | padrão | — | `waha-sessions` | nenhuma (painel só em dev) |
-| `dashboard` | build `./frontend` | `node server.js` | `rest-api`, `ws-api` | — | via Caddy |
-| `caddy` | `caddy` | `Caddyfile` | `dashboard`, `rest-api`, `ws-api` | `caddy-data` | **80/443** |
+| `dashboard` | build `./frontend` | `node server.js` | `rest-api`, `ws-api` | — | via Nginx |
+| `nginx` | `nginx` (stable-alpine) | `nginx/nginx.conf` | `dashboard`, `rest-api`, `ws-api` | `certbot-www`, `certbot-certs` (leitura) | **80/443** |
+| `certbot` | `certbot/certbot` | emite o certificado (webroot) e roda `certbot renew` em loop; só em produção | `nginx` | `certbot-www`, `certbot-certs` | — |
 | `ingestao` | build `./ingestao` | roda os jobs de carga uma vez ou em loop | `migrate` concluído | — | — |
 
 Regras:
 - **Uma imagem Python para os 4 serviços de backend** (`migrate`, `rest-api`, `ws-api`, `worker`); muda só o `command`.
 - **Healthchecks** em `postgres` (`pg_isready`), `redis` (`redis-cli ping`) e nas APIs (`/health`), com `depends_on: condition: service_healthy` / `service_completed_successfully` para a ordem de subida ficar certa.
-- **Duas redes:** `edge` (só o Caddy) e `interna` (todo o resto). Só o Caddy publica porta.
+- **Duas redes:** `edge` (só o Nginx) e `interna` (todo o resto). Só o Nginx publica porta.
 - **Escala do worker:** `docker compose up --scale worker=3`.
 - **`restart: unless-stopped`** em tudo que é serviço de longa duração.
 
-Caddy roteando por caminho:
+#### Nginx como proxy reverso
 
-| Caminho | Destino |
-|---------|---------|
-| `/api/*` | `rest-api` |
-| `/ws/*` | `ws-api` (WebSocket) |
-| `/*` | `dashboard` |
+O Nginx é a **única porta de entrada** do sistema. Tudo que vem de fora (navegador do operador, júri) passa por ele; os serviços internos só conversam pela rede `interna`.
+
+| Caminho | Destino | Observações |
+|---------|---------|-------------|
+| `/api/*` | `rest-api:8000` | remove o prefixo `/api` (FastAPI com `root_path="/api"` para o OpenAPI/Swagger continuar certo) |
+| `/ws/*` | `ws-api:8001` | WebSocket: `Upgrade`/`Connection`, `proxy_http_version 1.1`, timeout de leitura longo |
+| `/*` | `dashboard:3000` | Next.js; arquivos `/_next/static/*` com cache longo |
+| `/.well-known/acme-challenge/*` | volume do certbot | só em produção, para emitir/renovar o certificado |
+
+Fora do Nginx de propósito:
+- **Webhook do WAHA:** o WAHA chama `http://rest-api:8000/webhooks/waha` direto pela rede interna; não passa pelo proxy nem fica exposto.
+- **Painel do WAHA, Postgres e Redis:** sem rota no Nginx.
+
+Configurações previstas:
+
+| Tema | Configuração |
+|------|--------------|
+| Headers repassados | `Host`, `X-Real-IP`, `X-Forwarded-For`, `X-Forwarded-Proto` (o FastAPI roda com `--proxy-headers`) |
+| WebSocket | `map $http_upgrade $connection_upgrade`; `proxy_read_timeout` / `proxy_send_timeout` de 1h em `/ws/` |
+| Upload | `client_max_body_size` ~20 MB (fotos e áudios do simulador) |
+| Rate limit | `limit_req_zone` em `/api/` (ex.: 10 req/s por IP, com burst) |
+| Compressão | `gzip` para JSON, JS e CSS |
+| Segurança | `server_tokens off`; em produção, HSTS e redirect 80 → 443 |
+| Resolução de nomes | upstreams pelo nome do serviço do compose (`rest-api`, `ws-api`, `dashboard`); com `--scale`, o DNS do Docker distribui entre réplicas |
+
+Esboço do `nginx.conf` (ilustrativo, ainda não implementado):
+
+```nginx
+map $http_upgrade $connection_upgrade { default upgrade; '' close; }
+limit_req_zone $binary_remote_addr zone=api:10m rate=10r/s;
+
+upstream rest_api  { server rest-api:8000; }
+upstream ws_api    { server ws-api:8001; }
+upstream dashboard { server dashboard:3000; }
+
+server {
+    listen 80;
+    server_name _;
+    client_max_body_size 20m;
+    server_tokens off;
+
+    location /api/ {
+        limit_req zone=api burst=20 nodelay;
+        proxy_pass http://rest_api/;
+        include /etc/nginx/proxy_headers.conf;
+    }
+
+    location /ws/ {
+        proxy_pass http://ws_api;
+        proxy_http_version 1.1;
+        proxy_set_header Upgrade $http_upgrade;
+        proxy_set_header Connection $connection_upgrade;
+        proxy_read_timeout 3600s;
+        include /etc/nginx/proxy_headers.conf;
+    }
+
+    location / {
+        proxy_pass http://dashboard;
+        include /etc/nginx/proxy_headers.conf;
+    }
+}
+```
+
+Em produção, o `prod.conf` acrescenta o bloco `listen 443 ssl` com os certificados do volume do certbot e transforma o `listen 80` num redirect para HTTPS (mantendo só o `/.well-known/acme-challenge/`).
+
+O front chama sempre caminhos relativos (`/api/...` e `/ws/...`), então o mesmo build do Next.js funciona em `localhost` e no domínio da VM sem CORS.
 
 #### Ingestão dentro e fora do compose
 
@@ -661,9 +727,11 @@ Assim ninguém precisa da GCP para desenvolver, e a demo pode rodar inteira na V
 ```text
 compose.yaml              # serviços, redes, volumes, healthchecks
 compose.override.yaml     # dev: hot reload, portas do postgres/waha abertas, volumes de código
-compose.prod.yaml         # VM: sem portas extras, Caddy com domínio real
+compose.prod.yaml         # VM: sem portas extras, Nginx com TLS + certbot
 .env.example              # todas as variáveis (sem valores secretos)
-Caddyfile
+nginx/nginx.conf          # proxy, WebSocket, headers, limites
+nginx/conf.d/dev.conf     # só HTTP (localhost)
+nginx/conf.d/prod.conf    # HTTPS + redirect 80 → 443
 backend/Dockerfile        # imagem Python única
 frontend/Dockerfile       # Next.js standalone
 ingestao/Dockerfile
@@ -686,7 +754,7 @@ docker compose -f compose.yaml -f compose.prod.yaml up -d
 | Arquivos | `compose.yaml` + `compose.override.yaml` (automático) | `compose.yaml` + `compose.prod.yaml` |
 | Gemini | API key do Gemini no `.env` local **ou** credenciais do gcloud montadas no container | Vertex AI pela service account da VM |
 | Segredos | `.env` local (fora do git) | `.env` gerado a partir do Secret Manager |
-| HTTPS | `http://localhost` | Caddy com certificado automático |
+| HTTPS | `http://localhost` (Nginx só em HTTP) | Nginx com TLS + certbot |
 | WhatsApp | WAHA pareado com o número de teste, ou só o `/simulador` | WAHA pareado com o número da demo |
 | Código | volumes montados + hot reload | imagens construídas |
 
@@ -705,7 +773,7 @@ docker compose -f compose.yaml -f compose.prod.yaml up -d
 | Front | Next.js, TypeScript, shadcn/ui, Tailwind, TanStack Query, react-leaflet ou MapLibre |
 | WhatsApp | WAHA (container) + `httpx` para chamar a API |
 | Ingestão | Cloud Run functions (Python) + Cloud Scheduler; Composer como alternativa |
-| Infra | Docker Compose (local e na VM), Caddy, Secret Manager |
+| Infra | Docker Compose (local e na VM), Nginx + certbot, Secret Manager |
 
 ---
 
