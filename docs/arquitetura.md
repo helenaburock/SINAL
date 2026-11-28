@@ -37,17 +37,40 @@ flowchart LR
         EVAL["Script de medição oficial"]:::data
     end
 
-    subgraph P["Central de operações (prefeitura)"]
-        PANEL["Painel do operador<br/>(HITL)"]:::operator
-        LOG[("Log auditável")]:::operator
+    subgraph P["Dashboard COR / SMTR"]
+        PANEL["Aba 1: Fila de decisões<br/>(HITL + histórico)"]:::operator
+        MAP["Aba 2: Mapa ao vivo"]:::operator
+        SMTR["Aba 3: Visão SMTR<br/>(ranking + insights)"]:::operator
     end
+
+    DB[("Banco da solução<br/>relatos, diagnósticos,<br/>decisões, insights")]:::operator
+    ANALISTA["Agente Analista<br/>(sob demanda / agendado)"]:::agent
 
     IN -->|POST /relatos| G
     G -.->|tools, só leitura| D
     G <-->|interrupt / resume| PANEL
-    PANEL --> LOG
+    G -->|grava| DB
     G -->|mensagem final| OUT
+    DB --> PANEL & MAP & SMTR
+    GPS -.-> MAP
+    ANALISTA -.->|lê| DB & D
+    ANALISTA -->|insights| DB
 ```
+
+---
+
+## 1.1 Os agentes
+
+São 6 agentes (nós com LLM). O resto do pipeline é código determinístico.
+
+| # | Agente | Onde roda | O que faz |
+|---|--------|-----------|-----------|
+| 1 | **Triagem multimodal** | grafo do relato | áudio/foto/texto → relato estruturado; pede esclarecimento se faltar linha ou ponto |
+| 2 | **Investigador** | grafo do relato | chama as tools de dados e monta o diagnóstico citando a origem de cada número |
+| 3 | **Auditor** | grafo do relato | confere os números contra as tools e as tabelas de referência; devolve ao Investigador se reprovar |
+| 4 | **Propositor de ação** | grafo do relato | em caso crítico, sugere a ação operacional para o operador aprovar |
+| 5 | **Comunicador** | grafo do relato | resposta final ao cidadão com a previsão corrigida |
+| 6 | **Analista** | grafo separado (dashboard) | encontra padrões recorrentes e escreve os insights da visão SMTR (ver seção 7) |
 
 ---
 
@@ -230,18 +253,146 @@ Extras que valem pontos:
 
 | Parte | Escolha |
 |-------|---------|
-| Backend | FastAPI + LangGraph + SQLite (checkpointer e log) |
+| Backend | FastAPI + LangGraph + SQLite (checkpointer, log e tabelas do dashboard) |
 | LLM multimodal | modelo com visão + saída estruturada; STT para o áudio |
 | Dados | pandas/duckdb sobre os arquivos GTFS/GPS do hackathon |
-| Front | uma página com duas telas: simulador de WhatsApp e painel do operador, ligadas por SSE/WebSocket |
+| Front | uma app web com duas áreas: simulador de WhatsApp e dashboard COR/SMTR (3 abas), atualizadas por SSE/WebSocket |
+| Mapa | Leaflet ou MapLibre com tiles OpenStreetMap; shapes das linhas vindos do `shapes.txt` do GTFS |
 | Demo | 2 ou 3 cenários pré-gravados (rotina, comboio crítico, relato incompleto), para o fluxo não depender de sorte |
 
 ---
 
-## 7. Perguntas em aberto
+## 7. Dashboard de decisão (COR e SMTR)
+
+O painel do operador vira um dashboard. Em vez de só aprovar casos um a um, a prefeitura passa a ver a rede inteira e a cruzar duas fontes que hoje ficam separadas:
+
+- **o sinal do cidadão** (o que as pessoas estão sentindo no ponto), e
+- **o sinal oficial** (o que GPS, GTFS e o script de medição dizem).
+
+Mensagem para o júri: **o cidadão vira um sensor da rede.**
+
+| Cidadão reclama? | Dados oficiais mostram falha? | Leitura |
+|------------------|-------------------------------|---------|
+| Sim | Sim | problema confirmado, prioridade alta |
+| Sim | Não | possível falha de GPS, ônibus fora da rota ou problema que a métrica não captura: vale investigar |
+| Não | Sim | falha silenciosa: a prefeitura age antes da reclamação |
+| Não | Não | normal |
+
+### 7.1 Dois públicos
+
+| | COR: operação em tempo real | SMTR: regulação e planejamento |
+|---|---|---|
+| Pergunta | "O que está quebrando agora?" | "Onde o contrato é descumprido de forma recorrente?" |
+| Horizonte | minutos | dias e semanas |
+| Ação | aprovar/ajustar a ação agora | gerar evidência para fiscalização e ajustar a grade |
+| Abas | 1 e 2 | 3 |
+
+### 7.2 As três abas (em ordem de prioridade)
+
+```mermaid
+flowchart LR
+    classDef must fill:#fce4ec,stroke:#c2185b,color:#000
+    classDef should fill:#fff3e0,stroke:#ef6c00,color:#000
+    classDef nice fill:#e8f5e9,stroke:#2e7d32,color:#000
+
+    A1["Aba 1: Fila de decisões<br/>OBRIGATÓRIA"]:::must
+    A2["Aba 2: Mapa ao vivo<br/>IMPACTO NA DEMO"]:::should
+    A3["Aba 3: Visão SMTR<br/>pode usar dados pré-calculados"]:::nice
+    A1 --> A2 --> A3
+```
+
+**Aba 1: Fila de decisões (HITL + histórico)**
+- Cards dos threads pausados no `interrupt()`, ordenados por severidade e por número de relatos agrupados.
+- Cada card mostra: resumo técnico, métricas com origem (tool + valores), evidência do cidadão (foto, transcrição do áudio), ação proposta e parecer do Auditor.
+- Botões: **Aprovar**, **Editar ação**, **Rejeitar** (comentário obrigatório ao editar ou rejeitar).
+- Sub-aba **Histórico**: o log auditável, com o filtro "IA propôs X, humano decidiu Y".
+- Indicadores no topo: casos pendentes, tempo médio até a decisão, taxa de aprovação sem edição.
+
+**Aba 2: Mapa ao vivo**
+- Traçado da linha (GTFS `shapes.txt`) e paradas.
+- Posição dos ônibus (GPS), com destaque para veículos em comboio e trechos com buraco de headway.
+- Pinos dos relatos dos cidadãos (cor = urgência; tamanho = quantidade de relatos agrupados).
+- Clicar num pino ou num alerta abre o card correspondente da Aba 1.
+- Filtro por linha e por janela de tempo (com o "relógio simulado", se os dados forem históricos).
+
+**Aba 3: Visão SMTR (ranking + insights)**
+- Ranking de linhas por: % de viagens fora do contrato (script oficial) × número de relatos.
+- Heatmap linha × faixa horária × dia da semana.
+- Visão por operadora/consórcio, se o GTFS trouxer `agency`.
+- Cards de insight escritos pelo **Agente Analista**, cada um com botão "ver evidência".
+
+### 7.3 Agente Analista (6º agente)
+
+Roda num grafo separado do relato: sob demanda (botão "gerar análise") ou agendado (ex.: fim do dia). Não pausa nada e não toma ação; só gera texto para a Aba 3.
+
+```mermaid
+flowchart LR
+    classDef agent fill:#fff3e0,stroke:#ef6c00,color:#000
+    classDef data fill:#e8f5e9,stroke:#2e7d32,color:#000
+    classDef rule fill:#ede7f6,stroke:#5e35b1,color:#000
+
+    Q["Pergunta ou agendamento<br/>ex.: 'linhas críticas da semana'"]:::rule
+    AN["Agente Analista<br/>(tool calling)"]:::agent
+    T1[("query_relatos_agregados")]:::data
+    T2[("run_official_metric<br/>janela histórica")]:::data
+    T3[("get_reference_table")]:::data
+    CHK{"Checagem: todo número<br/>tem tool_call_id?"}:::rule
+    OUT["Insight salvo no banco<br/>→ Aba 3"]:::rule
+
+    Q --> AN
+    AN -.-> T1 & T2 & T3
+    AN --> CHK
+    CHK -- Sim --> OUT
+    CHK -- Não --> AN
+```
+
+Exemplo de insight:
+
+> A linha 474 teve buraco de headway entre 7h e 8h em 4 dos últimos 5 dias úteis (headway real médio de 31 min contra 10 min planejados), com 23 relatos de cidadãos no mesmo período. Sugestão: revisar a grade da manhã com a operadora.
+
+Mesma regra de ouro: os números vêm de `run_official_metric` e `query_relatos_agregados`; o LLM só redige e sugere. A checagem de origem é código, como no Auditor.
+
+### 7.4 De onde vem cada dado
+
+| Elemento do dashboard | Fonte | Quem grava |
+|-----------------------|-------|------------|
+| Cards pendentes | checkpointer do LangGraph (threads em `interrupt`) | grafo do relato |
+| Histórico de decisões | tabela `decisoes` | nó HITL |
+| Pinos de relatos | tabela `relatos` (+ `cluster_id`) | Triagem + Agrupar |
+| Posição dos ônibus | GPS (direto, ou via `get_vehicle_positions`) | dados oficiais |
+| Alertas de comboio/buraco | tabela `diagnosticos` | Investigador + Auditor |
+| Ranking e heatmap | script oficial sobre janela histórica + `relatos` | job agregador |
+| Cards de insight | tabela `insights` | Agente Analista |
+
+### 7.5 Endpoints do backend para o dashboard
+
+| Método | Rota | Uso |
+|--------|------|-----|
+| GET | `/dashboard/pendentes` | cards da Aba 1 |
+| POST | `/dashboard/decisao/{relato_id}` | aprovar/editar/rejeitar → `Command(resume=...)` |
+| GET | `/dashboard/historico` | log auditável |
+| GET | `/dashboard/mapa?linha=&inicio=&fim=` | veículos, relatos e alertas |
+| GET | `/dashboard/ranking?periodo=` | Aba 3 |
+| POST | `/dashboard/insights/gerar` | dispara o Agente Analista |
+| GET | `/dashboard/stream` | SSE: novos casos, novas decisões, posições |
+
+### 7.6 Cuidado com o escopo
+
+O dashboard não pode virar um segundo produto e roubar tempo do fluxo principal. Ordem de corte se o tempo apertar:
+
+1. Aba 3 com dados pré-calculados e 2 ou 3 insights gerados antes da apresentação.
+2. Mapa só com a linha do cenário da demo.
+3. A Aba 1 nunca sai: é o HITL.
+
+---
+
+## 8. Perguntas em aberto
 
 - [ ] Qual o formato exato dos dados do hackathon (GTFS estático? GPS em CSV ou API? janela de datas)?
 - [ ] O script de medição oficial roda como função Python ou CLI? Quais métricas ele devolve?
 - [ ] Os dados são históricos? Se sim, a demo precisa de um "relógio simulado" para que "agora" caia numa janela com dados.
 - [ ] Quais limiares oficiais definem comboio e descumprimento de contrato?
 - [ ] Qual o catálogo de ações que o operador pode aprovar?
+- [ ] O GTFS traz `shapes.txt` e `agency` (operadora/consórcio)? Isso define o mapa e a visão por operadora.
+- [ ] Quanto histórico de GPS temos? Define se o ranking e o heatmap da Aba 3 são viáveis com dados reais.
+- [ ] Confirmar com quem conhece a operação o que COR e SMTR de fato precisam ver (as divisões da seção 7.1 são hipótese).
