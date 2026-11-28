@@ -6,11 +6,11 @@ O SINAL é um canal no WhatsApp entre quem anda de ônibus no Rio e quem opera o
 
 | | |
 |---|---|
-| **Time** | [Nome do time] |
+| **Time** | Sinal |
 | **Integrantes** | Helena Burock, Eduardo Sodré, Fernando Oliveira, Bruno Levy |
 | **Trilha** | Prefeitura do Rio · Monitor Inteligente da Mobilidade (Desafio 10 da SMTR) |
 | **Deploy** | [https://projects-handmade-vpn-acknowledge.trycloudflare.com/telemetria](https://projects-handmade-vpn-acknowledge.trycloudflare.com/telemetria) |
-| **Vídeo demo** | [link, opcional] |
+| **Vídeo demo** | [pasta no Google Drive](https://drive.google.com/drive/u/0/folders/1eMEISLFm5Ok8l5HexxyBBzGOgKuSo9y9) |
 
 ---
 
@@ -209,8 +209,7 @@ O documento [`docs/arquitetura.md`](docs/arquitetura.md) descreve a arquitetura 
 
 ## Como a IA foi usada para construir
 
-- **Claude Code:** desenho da arquitetura, documentação e apresentação.
-- [Completar com as ferramentas de IA usadas para escrever o código.]
+Usamos **Codex**, **Claude** e **Cursor** ao longo do projeto: para escrever e revisar o código, desenhar a arquitetura, escrever a documentação e montar a apresentação.
 
 ---
 
@@ -219,5 +218,6 @@ O documento [`docs/arquitetura.md`](docs/arquitetura.md) descreve a arquitetura 
 - **Dados:** GPS da frota e GTFS da SMTR, chuva do Alerta Rio, e o acervo do desafio no [repositório do Builders Day](https://github.com/jucmaluco/builders-day-rio/tree/main/mobilidade).
 - **Bibliotecas e serviços:** FastAPI, LangGraph, SQLAlchemy, pydantic-settings, httpx, gtfs-realtime-bindings, psycopg, WAHA, PostGIS, pytest.
 - **Modelo de IA:** Gemini, do Google.
+- **Ferramentas de IA para programar:** Codex, Claude e Cursor.
 
 Fonte dos dados: SMTR e Alerta Rio, Prefeitura do Rio de Janeiro.
