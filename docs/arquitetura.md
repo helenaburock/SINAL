@@ -8,7 +8,8 @@
 
 | Tema | Decisão |
 |------|---------|
-| Linguagem | **Python em todos os serviços** |
+| Linguagem | **Python em todos os serviços de backend** (APIs, Worker, ingestão) |
+| Front | **Next.js + shadcn/ui** (dashboard COR/SMTR e simulador de WhatsApp de backup) |
 | Agentes | **LangGraph** (rodando no Worker) |
 | LLM | Gemini (do desenho original), via Vertex AI na GCP |
 | Canal do cidadão | **WhatsApp real via [WAHA](https://waha.devlike.pro)** (WhatsApp HTTP API, self-hosted) |
@@ -64,7 +65,7 @@ flowchart LR
             LLM["LLM Gemini"]:::svc
         end
 
-        DASH["Dashboard COR / SMTR"]:::operator
+        DASH["Dashboard COR / SMTR<br/>(Next.js + shadcn/ui)"]:::operator
     end
 
     subgraph ORQ["Orquestrador (fora da VM)"]
@@ -342,7 +343,7 @@ Extras que valem pontos:
 Pontos de atenção:
 - O WAHA usa uma API não oficial do WhatsApp; existe risco de bloqueio do número. Usar número dedicado, nunca pessoal.
 - Confirmar na documentação qual versão (Core gratuita ou Plus) e qual engine baixam **mídia** (áudio e foto) no nosso cenário. Isso decide se a entrada multimodal funciona com a versão gratuita.
-- **Plano B para a banca:** manter um simulador web simples que chama o mesmo `POST /webhooks/waha` com o mesmo formato de payload, caso o WhatsApp falhe na hora.
+- **Plano B para a banca:** manter um simulador de WhatsApp como página do próprio front Next.js (`/simulador`), que chama o mesmo `POST /webhooks/waha` com o mesmo formato de payload, caso o WhatsApp falhe na hora.
 
 ---
 
@@ -504,6 +505,30 @@ O dashboard não pode virar um segundo produto e roubar tempo do fluxo principal
 2. Mapa só com a linha do cenário da demo.
 3. A Aba 1 nunca sai: é o HITL.
 
+### 7.7 Implementação do front (Next.js + shadcn/ui)
+
+O front é só interface: **nenhuma regra de negócio nas route handlers do Next.js**. Tudo passa pela REST API e pela WS API em Python.
+
+| Item | Proposta |
+|------|----------|
+| Framework | Next.js (App Router) + TypeScript |
+| Componentes | shadcn/ui (Tailwind): `Card` para os casos da fila, `Dialog`/`Sheet` para o detalhe e a edição da ação, `Badge` para severidade, `Tabs` para as 3 abas, `Table` para histórico e ranking, `Textarea` para o comentário obrigatório, `Sonner` (toast) para caso novo |
+| Gráficos | componente `Chart` do shadcn/ui (Recharts) para ranking e indicadores; heatmap como grade de células |
+| Mapa | react-leaflet ou MapLibre GL, carregado só no cliente (`dynamic(..., { ssr: false })`) |
+| Tempo real | hook `useWebSocket` conectando em `/ws/operador` e `/ws/mapa` |
+| Dados da REST | TanStack Query (cache, refetch e atualização otimista ao aprovar/rejeitar) |
+| Tipos | gerados a partir do OpenAPI do FastAPI (`openapi-typescript`), para o front e o backend não divergirem |
+
+Rotas do front:
+
+| Rota | Tela |
+|------|------|
+| `/operacao` | Aba 1: fila de decisões + histórico |
+| `/mapa` | Aba 2: mapa ao vivo |
+| `/smtr` | Aba 3: ranking, heatmap e insights |
+| `/casos/[relatoId]` | detalhe de um caso (evidência, métricas, parecer do Auditor, linha do tempo do grafo) |
+| `/simulador` | simulador de WhatsApp (plano B da demo) |
+
 ---
 
 ## 8. Deploy na GCP
@@ -521,7 +546,7 @@ flowchart TB
         subgraph VPC["VPC"]
             subgraph VM["VM Compute Engine: docker compose"]
                 CADDY["Caddy<br/>HTTPS + reverse proxy<br/>(únicas portas: 80/443)"]:::svc
-                FRONT["dashboard (estático)"]:::svc
+                FRONT["dashboard<br/>Next.js + shadcn/ui"]:::svc
                 API["rest-api"]:::svc
                 WSAPI["ws-api"]:::svc
                 WK["worker (N réplicas)"]:::svc
@@ -550,7 +575,8 @@ flowchart TB
 |------|----------|
 | VM | Compute Engine, Ubuntu LTS, `e2-standard-4` (4 vCPU, 16 GB) como ponto de partida; Docker + docker compose |
 | Containers | `caddy`, `rest-api`, `ws-api`, `worker`, `waha`, `postgres` (imagem PostGIS), `redis`, `dashboard` |
-| Imagem Python | uma imagem base comum; cada serviço muda só o comando (`uvicorn ...`, `procrastinate worker`, etc.) |
+| Imagem Python | uma imagem base comum para os serviços Python; cada serviço muda só o comando (`uvicorn ...`, `procrastinate worker`, etc.) |
+| Imagem do front | Node LTS com o build `output: "standalone"` do Next.js, rodando `node server.js` atrás do Caddy |
 | HTTPS | Caddy com certificado automático; precisa de um domínio (ou um nome via sslip.io/nip.io apontando para o IP estático da VM) |
 | Firewall | só 80/443 abertos; SSH via IAP; Postgres, Redis e WAHA sem porta pública |
 | Gemini | Vertex AI autenticado pela service account da VM (sem API key no código) |
@@ -570,6 +596,7 @@ flowchart TB
 | Banco | Postgres + PostGIS, SQLAlchemy ou psycopg 3, Alembic para migrações |
 | Cache / realtime | Redis (`redis-py` asyncio, pub/sub) |
 | Dados | pandas ou polars, GeoPandas/Shapely se precisar, script de medição oficial |
+| Front | Next.js, TypeScript, shadcn/ui, Tailwind, TanStack Query, react-leaflet ou MapLibre |
 | WhatsApp | WAHA (container) + `httpx` para chamar a API |
 | Ingestão | Cloud Run functions (Python) + Cloud Scheduler; Composer como alternativa |
 | Infra | Docker Compose na VM, Caddy, Secret Manager |
@@ -596,5 +623,6 @@ flowchart TB
 - [ ] Número de WhatsApp dedicado para a demo.
 - [ ] Composer ou Cloud Run functions? (recomendação: functions)
 - [ ] Fila: Procrastinate (Postgres, como o pg-boss do desenho) ou arq/RQ (Redis)? (recomendação: Procrastinate)
-- [ ] Front do dashboard: o requisito "tudo em Python" vale também para o front? Se sim, NiceGUI lida bem com tempo real; se não, uma página estática com Leaflet/MapLibre servida pelo Caddy.
+- [ ] Mapa no front: react-leaflet (mais simples) ou MapLibre GL (mais bonito, melhor com muitos pontos)?
+- [ ] Autenticação do dashboard: login simples para operador COR / SMTR ou sem login na demo?
 - [ ] Domínio para o HTTPS.
