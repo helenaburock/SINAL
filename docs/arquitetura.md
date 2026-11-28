@@ -758,6 +758,57 @@ docker compose -f compose.yaml -f compose.prod.yaml up -d
 | WhatsApp | WAHA pareado com o número de teste, ou só o `/simulador` | WAHA pareado com o número da demo |
 | Código | volumes montados + hot reload | imagens construídas |
 
+#### HTTPS com certbot: passo a passo na VM
+
+O certbot roda como container no compose (só em produção), compartilhando dois volumes com o Nginx:
+
+| Volume | Montado em | Para quê |
+|--------|------------|----------|
+| `certbot-www` | Nginx: `/var/www/certbot` (leitura) · certbot: `/var/www/certbot` | arquivos do desafio HTTP-01 (`/.well-known/acme-challenge/`) |
+| `certbot-certs` | Nginx: `/etc/letsencrypt` (leitura) · certbot: `/etc/letsencrypt` | certificados e chaves emitidos |
+
+**Pré-requisitos**
+1. IP externo **estático** reservado para a VM.
+2. Registro DNS `A` do domínio apontando para esse IP (ou um nome sslip.io/nip.io, que já resolve para o IP).
+3. Regras de firewall da GCP liberando **80 e 443** para a VM (a 80 é obrigatória para o desafio HTTP-01 e para o redirect).
+
+**Primeira emissão** (o Nginx não sobe com `listen 443` se o certificado ainda não existe)
+
+1. Subir o Nginx só com o `listen 80`, servindo `/.well-known/acme-challenge/` a partir de `/var/www/certbot` (o resto pode já ir para os serviços).
+2. Testar contra o ambiente de staging da Let's Encrypt, para não esbarrar no limite de emissões se algo estiver errado:
+
+```bash
+docker compose -f compose.yaml -f compose.prod.yaml run --rm certbot certonly --webroot -w /var/www/certbot -d DOMINIO --email EMAIL_DO_TIME --agree-tos --no-eff-email --staging
+```
+
+3. Funcionou? Emitir o certificado real (mesmo comando, sem `--staging` e com `--force-renewal`).
+4. Ativar o `prod.conf` (bloco `listen 443 ssl` apontando para `/etc/letsencrypt/live/DOMINIO/fullchain.pem` e `privkey.pem`; `listen 80` vira redirect, exceto o `/.well-known/acme-challenge/`).
+5. Recarregar o Nginx:
+
+```bash
+docker compose -f compose.yaml -f compose.prod.yaml exec nginx nginx -s reload
+```
+
+**Renovação**
+- O serviço `certbot` fica rodando `certbot renew` a cada 12h (o certificado vale 90 dias; só renova quando faltam menos de 30).
+- O Nginx precisa recarregar para usar o certificado novo: um loop no próprio container do Nginx rodando `nginx -s reload` a cada 6h resolve sem precisar dar ao certbot acesso ao Docker.
+- Teste da renovação sem emitir nada:
+
+```bash
+docker compose -f compose.yaml -f compose.prod.yaml run --rm certbot renew --dry-run
+```
+
+**Erros comuns**
+
+| Sintoma | Causa provável |
+|---------|----------------|
+| desafio falha com timeout | porta 80 fechada no firewall da GCP ou DNS ainda não propagou |
+| desafio falha com 404 | `location /.well-known/acme-challenge/` ausente ou volume `certbot-www` montado em caminho diferente nos dois containers |
+| Nginx não sobe após ativar o 443 | certificado ainda não emitido ou caminho em `/etc/letsencrypt/live/` errado |
+| "too many certificates" | muitas emissões reais seguidas: usar `--staging` até tudo funcionar |
+
+Alternativa, se preferirem: instalar o certbot direto na VM (fora do Docker) com o plugin webroot apontando para a mesma pasta, e usar o timer de renovação do sistema com `--deploy-hook` recarregando o Nginx do compose.
+
 ---
 
 ## 9. Stack resumida
