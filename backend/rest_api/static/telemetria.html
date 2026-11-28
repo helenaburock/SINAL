@@ -1,0 +1,728 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex">
+  <title>SINAL · Telemetria</title>
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+  <link rel="stylesheet" href="/estatico/sinal.css">
+  <style>
+    :root {
+      color-scheme: light;
+      --verde: #14c2b3;
+      --verde-escuro: #10302d;
+      --fundo: #f3ede3;
+      --texto: #15110e;
+      --meta: #8c8079;
+      --card: #fff6ef;
+      --linha: #d9cfc6;
+      --critico: #c2410c;
+      --parado: #ff7a1a;
+      --brt: #10302d;
+    }
+    * { box-sizing: border-box; }
+    [hidden] { display: none !important; }
+    html, body { height: 100%; margin: 0; }
+    body {
+      font-family: "Nunito", "Segoe UI", sans-serif;
+      color: var(--texto);
+      background: var(--fundo);
+      display: flex;
+      flex-direction: column;
+      min-height: 100dvh;
+    }
+    body > header {
+      display: flex;
+      justify-content: space-between;
+      gap: 16px;
+      align-items: center;
+      padding: 14px 22px;
+      background: #15110e;
+      color: #fff6ef;
+      box-shadow: inset 0 -3px 0 #14c2b3;
+    }
+    .identidade { display: flex; align-items: center; gap: 16px; }
+    body > header h1 { margin: 0; font-size: 18px; font-weight: 800; }
+    body > header p { margin: 2px 0 0; font-size: 13px; color: #d9cfc6; font-weight: 600; }
+    nav { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+    nav a {
+      color: #fff6ef;
+      font-weight: 800;
+      font-size: 13px;
+      text-decoration: none;
+      border: 1px solid rgba(255, 246, 239, 0.28);
+      border-radius: 999px;
+      padding: 6px 12px;
+    }
+    nav a:hover, nav a[aria-current="page"] { background: #14c2b3; color: #15110e; border-color: #14c2b3; }
+    .abas { display: flex; gap: 8px; }
+    .abas button {
+      border: 1px solid rgba(255, 246, 239, 0.35);
+      background: transparent;
+      color: #fff6ef;
+      border-radius: 999px;
+      padding: 7px 16px;
+      font: inherit;
+      font-weight: 800;
+      cursor: pointer;
+    }
+    .abas button[aria-pressed="true"] { background: #14c2b3; color: #15110e; border-color: #14c2b3; }
+    .kpis {
+      display: grid;
+      grid-template-columns: repeat(6, 1fr);
+      gap: 10px;
+      padding: 12px 16px 0;
+    }
+    .kpi {
+      background: var(--card);
+      border: 1px solid var(--linha);
+      border-radius: 16px;
+      padding: 12px 14px;
+    }
+    .kpi span { display: block; color: var(--meta); font-size: 12px; font-weight: 700; }
+    .kpi strong { font-size: 28px; line-height: 1.15; font-weight: 800; letter-spacing: -0.03em; }
+    .kpi.alerta strong { color: var(--critico); }
+    .kpi.chuva strong { color: var(--brt); }
+    .aviso {
+      margin: 10px 16px 0;
+      background: #fff1e6;
+      color: var(--critico);
+      border-radius: 10px;
+      padding: 8px 12px;
+    }
+    .painel {
+      flex: 1;
+      min-height: 0;
+      display: grid;
+      grid-template-columns: 340px 1fr;
+      gap: 12px;
+      padding: 12px 16px 16px;
+    }
+    aside, .mapa-caixa {
+      background: var(--card);
+      border: 1px solid var(--linha);
+      border-radius: 18px;
+      min-height: 0;
+    }
+    aside { display: flex; flex-direction: column; overflow: hidden; }
+    .busca { padding: 12px; border-bottom: 1px solid var(--linha); }
+    .busca input, .busca button { font: inherit; }
+    .busca input {
+      width: 100%;
+      border: 1px solid var(--linha);
+      border-radius: 999px;
+      padding: 8px 12px;
+    }
+    .detalhe { padding: 12px; border-bottom: 1px solid var(--linha); }
+    .detalhe h2 { margin: 0 0 6px; font-size: 16px; }
+    .detalhe p { margin: 0; color: #322a24; line-height: 1.4; }
+    .detalhe .furado { color: var(--critico); font-weight: 700; }
+    .limpar {
+      margin-top: 8px;
+      border: 0;
+      background: transparent;
+      color: var(--verde-escuro);
+      font-weight: 700;
+      cursor: pointer;
+      padding: 0;
+    }
+    .lista { overflow: auto; padding: 8px; }
+    .lista button {
+      width: 100%;
+      text-align: left;
+      border: 1px solid transparent;
+      background: transparent;
+      border-radius: 12px;
+      padding: 8px 10px;
+      cursor: pointer;
+      font: inherit;
+      color: inherit;
+    }
+    .lista button:hover { background: #f7e4de; }
+    .lista button.ativa { border-color: var(--verde); background: #f7e4de; }
+    .lista strong { margin-right: 6px; }
+    .lista small { display: block; color: var(--meta); margin-top: 2px; }
+    .selo {
+      display: inline-block;
+      margin-left: 6px;
+      padding: 1px 6px;
+      border-radius: 999px;
+      background: #fff1e6;
+      color: var(--critico);
+      font-size: 11px;
+      font-weight: 700;
+    }
+    .mapa-caixa { position: relative; overflow: hidden; }
+    #mapa { position: absolute; inset: 0; }
+    .legenda {
+      position: absolute;
+      z-index: 500;
+      left: 12px;
+      bottom: 12px;
+      background: rgba(255, 246, 239, 0.96);
+      border-radius: 12px;
+      padding: 8px 10px;
+      font-size: 12px;
+      display: flex;
+      gap: 10px;
+      align-items: center;
+      box-shadow: 0 1px 4px rgba(0, 0, 0, 0.12);
+    }
+    .legenda button {
+      border: 1px solid var(--critico);
+      background: #fff;
+      color: var(--critico);
+      border-radius: 999px;
+      padding: 3px 8px;
+      font: inherit;
+      font-weight: 700;
+      cursor: pointer;
+    }
+    .legenda button[aria-pressed="true"] { background: var(--critico); color: #fff; }
+    .calor-painel {
+      position: absolute;
+      z-index: 500;
+      top: 12px;
+      right: 12px;
+      width: 220px;
+      max-height: 48%;
+      overflow: auto;
+      background: rgba(255, 246, 239, 0.96);
+      border-radius: 12px;
+      padding: 10px 12px;
+      font-size: 12px;
+      box-shadow: 0 1px 4px rgba(0, 0, 0, 0.12);
+    }
+    .calor-painel strong { display: block; }
+    .calor-painel p { margin: 4px 0 0; color: var(--meta); }
+    .calor-painel ol { margin: 8px 0 0; padding-left: 18px; }
+    .calor-painel li + li { margin-top: 4px; }
+    .ponto { width: 10px; height: 10px; border-radius: 50%; display: inline-block; margin-right: 4px; }
+    .andando { background: var(--verde); }
+    .parado { background: var(--parado); }
+    .velho { background: var(--critico); }
+    .vazio { color: var(--meta); padding: 8px 10px; }
+    .trocas { min-height: 0; overflow: auto; display: flex; flex-direction: column; gap: 10px; }
+    .troca { background: var(--card); border: 1px solid var(--linha); border-radius: 16px; padding: 12px 14px; }
+    .troca header { display: flex; justify-content: space-between; gap: 8px; align-items: center; color: var(--meta); font-size: 12px; }
+    .troca p { margin: 8px 0 0; }
+    .troca strong { display: block; color: var(--meta); font-size: 12px; }
+    .sinal { padding-top: 8px; border-top: 1px solid var(--linha); color: #10302d; }
+    .sinal strong { color: var(--verde-escuro); }
+    .marca {
+      display: inline-block;
+      padding: 1px 8px;
+      border-radius: 999px;
+      font-size: 11px;
+      font-weight: 700;
+      background: #d8f6f3;
+      color: var(--verde-escuro);
+    }
+    .marca.pergunta { background: #fff4e0; color: var(--parado); }
+    .marca.erro { background: #fdecea; color: var(--critico); }
+    .marca.sem_retorno, .marca.espera { background: #f3ede3; color: var(--meta); }
+    @media (max-width: 900px) {
+      .kpis { grid-template-columns: repeat(3, 1fr); }
+      .painel { grid-template-columns: 1fr; grid-template-rows: 280px 1fr; }
+      .painel.respostas { grid-template-rows: auto 1fr; }
+      body > header { align-items: flex-start; flex-direction: column; }
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="identidade">
+      <a class="wordmark" href="/telemetria">SINAL</a>
+      <div>
+        <h1>Telemetria da frota</h1>
+        <p id="selo">Lendo o GPS da SMTR…</p>
+      </div>
+    </div>
+    <div class="abas">
+      <button type="button" id="aba-frota" aria-pressed="true">Frota</button>
+      <button type="button" id="aba-respostas" aria-pressed="false">Respostas</button>
+    </div>
+    <nav>
+      <a href="/telemetria" aria-current="page">Telemetria</a>
+      <a href="/operacao">Operação</a>
+      <a href="/onibus">Quando vem o ônibus</a>
+      <a href="/simulador">Simulador</a>
+    </nav>
+  </header>
+  <section class="kpis" id="kpis"></section>
+  <p class="aviso" id="aviso" hidden></p>
+  <div class="painel" id="frota">
+    <aside>
+      <form class="busca" id="busca">
+        <input id="filtro" type="search" placeholder="Filtrar linha, nome ou BRT" autocomplete="off">
+      </form>
+      <div class="detalhe" id="detalhe" hidden></div>
+      <div class="lista" id="lista"></div>
+    </aside>
+    <div class="mapa-caixa">
+      <div id="mapa"></div>
+      <aside class="calor-painel" id="calor-painel" hidden>
+        <strong>Denúncias simuladas</strong>
+        <p id="calor-total"></p>
+        <ol id="calor-regioes"></ol>
+      </aside>
+      <div class="legenda">
+        <span><i class="ponto andando"></i>andando</span>
+        <span><i class="ponto parado"></i>parado</span>
+        <span><i class="ponto velho"></i>GPS +3 min</span>
+        <button type="button" id="ligar-calor" aria-pressed="true">Calor</button>
+      </div>
+    </div>
+  </div>
+  <div class="painel respostas" id="caixa-respostas" hidden>
+    <aside>
+      <div class="busca"><strong>Linhas citadas</strong></div>
+      <div class="lista" id="linhas-resposta"></div>
+    </aside>
+    <div class="trocas" id="trocas"></div>
+  </div>
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+  <script src="https://unpkg.com/leaflet.heat@0.2.0/dist/leaflet-heat.js"></script>
+  <script>
+    const kpis = document.querySelector("#kpis");
+    const lista = document.querySelector("#lista");
+    const detalhe = document.querySelector("#detalhe");
+    const aviso = document.querySelector("#aviso");
+    const selo = document.querySelector("#selo");
+    const filtro = document.querySelector("#filtro");
+    const DESFECHO = {
+      resposta: "Resposta",
+      confirmacao: "Confirmou",
+      pergunta: "Pediu detalhe",
+      erro: "Falhou",
+      espera: "Em espera",
+      sem_retorno: "Sem retorno",
+    };
+    let painel = null;
+    let respostasPainel = null;
+    let linhaAtual = "";
+    let enquadramento = "";
+    let serie = 0;
+    let serieRespostas = 0;
+    let aba = "frota";
+
+    const mapa = L.map("mapa", { preferCanvas: true }).setView([-22.91, -43.2], 11);
+    L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {
+      attribution: "&copy; OpenStreetMap",
+      maxZoom: 19,
+    }).addTo(mapa);
+    const camadaTraco = L.layerGroup().addTo(mapa);
+    const camadaChuva = L.layerGroup().addTo(mapa);
+    const camadaOnibus = L.layerGroup().addTo(mapa);
+    let calor = null;
+    let calorLigado = true;
+    let calorDados = null;
+
+    function idade(segundos) {
+      if (segundos == null) return "sem hora";
+      if (segundos < 60) return `${segundos} s`;
+      const minutos = Math.floor(segundos / 60);
+      if (minutos < 60) return `${minutos} min`;
+      return `${Math.floor(minutos / 60)} h`;
+    }
+
+    function cartao(rotulo, valor, classe) {
+      const artigo = document.createElement("article");
+      artigo.className = classe ? `kpi ${classe}` : "kpi";
+      const nome = document.createElement("span");
+      nome.textContent = rotulo;
+      const numero = document.createElement("strong");
+      numero.textContent = valor;
+      artigo.append(nome, numero);
+      return artigo;
+    }
+
+    function escapar(texto) {
+      return String(texto).replace(/[&<>"']/g, (caractere) => ({
+        "&": "&amp;", "<": "&lt;", ">": "&gt;", "\"": "&quot;", "'": "&#39;",
+      })[caractere]);
+    }
+
+    function cor(veiculo) {
+      if (veiculo.gps_atrasado) return "#c2410c";
+      if (veiculo.parado) return "#ff7a1a";
+      return veiculo.modo === "brt" ? "#10302d" : "#14c2b3";
+    }
+
+    function desenhar(dados) {
+      camadaOnibus.clearLayers();
+      camadaTraco.clearLayers();
+      camadaChuva.clearLayers();
+      const visiveis = linhaAtual
+        ? dados.veiculos.filter((item) => item.linha === linhaAtual)
+        : dados.veiculos;
+      const limites = [];
+      for (const veiculo of visiveis) {
+        const marca = L.circleMarker([veiculo.lat, veiculo.lon], {
+          radius: veiculo.parado ? 4 : 5,
+          color: cor(veiculo),
+          weight: 1,
+          fillColor: cor(veiculo),
+          fillOpacity: 0.9,
+        });
+        marca.bindPopup(
+          `Linha ${escapar(veiculo.linha)}<br>${veiculo.kmh} km/h · GPS há ${idade(veiculo.idade_s)}<br>${veiculo.modo === "brt" ? "BRT" : "Ônibus"} ${escapar(veiculo.id)}`
+        );
+        marca.addTo(camadaOnibus);
+        if (veiculo.lat <= -22.6 && veiculo.lat >= -23.2 && veiculo.lon <= -42.9 && veiculo.lon >= -44.1) {
+          limites.push([veiculo.lat, veiculo.lon]);
+        }
+      }
+      const tracos = (dados.detalhe && dados.detalhe.tracados) || [];
+      for (const traco of tracos) {
+        if (traco.length < 2) continue;
+        L.polyline(traco, { color: "#10302d", weight: 4, opacity: 0.75 }).addTo(camadaTraco);
+        limites.push(traco[0], traco[traco.length - 1]);
+      }
+      for (const estacao of dados.chuva.pontos || []) {
+        if (!estacao.problema) continue;
+        L.circleMarker([estacao.lat, estacao.lon], {
+          radius: 8,
+          color: "#10302d",
+          weight: 2,
+          fillColor: "#14c2b3",
+          fillOpacity: 0.45,
+        }).bindPopup(`${escapar(estacao.estacao)}<br>${estacao.mm_1h} mm na última hora`).addTo(camadaChuva);
+      }
+      const chave = linhaAtual || "todas";
+      if (chave !== enquadramento && limites.length) {
+        mapa.fitBounds(limites, { padding: [28, 28], maxZoom: linhaAtual ? 14 : 12 });
+        enquadramento = chave;
+      }
+    }
+
+    function pintarCalor() {
+      const painelCalor = document.querySelector("#calor-painel");
+      const listaRegioes = document.querySelector("#calor-regioes");
+      painelCalor.hidden = !calorLigado || !calorDados;
+      if (!calorDados) return;
+      document.querySelector("#calor-total").textContent = `${calorDados.total} denúncias em ${calorDados.regioes.length} bairros`;
+      listaRegioes.replaceChildren();
+      for (const regiao of calorDados.regioes.slice(0, 8)) {
+        const item = document.createElement("li");
+        item.textContent = `${regiao.nome}: ${regiao.denuncias} · linha ${regiao.linha}`;
+        listaRegioes.append(item);
+      }
+    }
+
+    function aplicarCalor() {
+      if (!calor) return;
+      if (calorLigado) {
+        if (!mapa.hasLayer(calor)) calor.addTo(mapa);
+      } else if (mapa.hasLayer(calor)) {
+        mapa.removeLayer(calor);
+      }
+      pintarCalor();
+    }
+
+    async function carregarCalor() {
+      try {
+        const resposta = await fetch("/dashboard/telemetria/calor");
+        if (!resposta.ok) throw new Error("falha");
+        calorDados = await resposta.json();
+        if (!mapa.getPane("calor")) {
+          mapa.createPane("calor");
+          mapa.getPane("calor").style.zIndex = 250;
+        }
+        calor = L.heatLayer(calorDados.pontos, {
+          radius: 26,
+          blur: 20,
+          minOpacity: 0.35,
+          maxZoom: 14,
+          pane: "calor",
+          gradient: { 0.35: "#ffc629", 0.65: "#ff7a1a", 1: "#c2410c" },
+        });
+        aplicarCalor();
+      } catch {
+        document.querySelector("#ligar-calor").hidden = true;
+      }
+    }
+
+    function mostrarDetalhe(dados) {
+      detalhe.replaceChildren();
+      if (!linhaAtual) {
+        detalhe.hidden = true;
+        return;
+      }
+      detalhe.hidden = false;
+      const bloco = dados.detalhe;
+      const titulo = document.createElement("h2");
+      titulo.textContent = bloco ? `Linha ${bloco.numero}` : `Linha ${linhaAtual}`;
+      detalhe.append(titulo);
+      const texto = document.createElement("p");
+      if (!bloco) {
+        texto.textContent = "Essa linha não está no GTFS da SMTR.";
+      } else if (!bloco.veiculos) {
+        texto.textContent = `${bloco.nome}. Nenhum ônibus transmitindo GPS agora.`;
+      } else {
+        const partes = [`${bloco.nome}. ${bloco.veiculos} no ar, ${bloco.em_movimento} andando.`];
+        if (bloco.headway_observado_min != null && bloco.headway_planejado_min != null) {
+          partes.push(
+            `Maior intervalo ${bloco.headway_observado_min} min; o planejado nesta hora é ${bloco.headway_planejado_min} min.`
+          );
+        }
+        if (bloco.fora_do_tracado) {
+          partes.push(
+            bloco.fora_do_tracado === 1
+              ? "1 ônibus fora do traçado."
+              : `${bloco.fora_do_tracado} ônibus fora do traçado.`
+          );
+        }
+        texto.textContent = partes.join(" ");
+        if (bloco.intervalo_furado) texto.className = "furado";
+      }
+      const limpar = document.createElement("button");
+      limpar.type = "button";
+      limpar.className = "limpar";
+      limpar.textContent = "Ver a frota inteira";
+      limpar.addEventListener("click", () => {
+        linhaAtual = "";
+        filtro.value = "";
+        carregar();
+      });
+      detalhe.append(texto, limpar);
+    }
+
+    function mostrarLista(dados) {
+      const consulta = filtro.value.trim().toLowerCase();
+      lista.replaceChildren();
+      const linhas = dados.linhas.filter((item) => {
+        if (!consulta) return true;
+        return `${item.numero} ${item.nome} ${item.modo}`.toLowerCase().includes(consulta);
+      });
+      if (!linhas.length) {
+        const vazio = document.createElement("p");
+        vazio.className = "vazio";
+        vazio.textContent = dados.totais.veiculos ? "Nenhuma linha com esse filtro." : "Nenhum ônibus no GPS agora.";
+        lista.append(vazio);
+        return;
+      }
+      for (const item of linhas) {
+        const botao = document.createElement("button");
+        botao.type = "button";
+        if (item.numero === linhaAtual) botao.className = "ativa";
+        const nome = document.createElement("strong");
+        nome.textContent = item.numero;
+        botao.append(nome, document.createTextNode(item.nome || (item.modo === "brt" ? "BRT" : "Ônibus")));
+        if (item.gps_atrasado) {
+          const seloGps = document.createElement("span");
+          seloGps.className = "selo";
+          seloGps.textContent = `${item.gps_atrasado} GPS`;
+          botao.append(seloGps);
+        }
+        const meta = document.createElement("small");
+        meta.textContent = `${item.veiculos} no ar · ${item.parados} parados · ${item.velocidade_kmh} km/h`;
+        botao.append(meta);
+        botao.addEventListener("click", () => {
+          linhaAtual = item.numero === linhaAtual ? "" : item.numero;
+          carregar();
+        });
+        lista.append(botao);
+      }
+    }
+
+    function pintarFrota() {
+      if (!painel || aba !== "frota") return;
+      const totais = painel.totais;
+      kpis.replaceChildren(
+        cartao("No ar", String(totais.veiculos)),
+        cartao("Linhas", String(totais.linhas)),
+        cartao("Andando", String(totais.em_movimento)),
+        cartao("Parados", String(totais.parados)),
+        cartao("GPS +3 min", String(totais.gps_atrasado), totais.gps_atrasado ? "alerta" : ""),
+        cartao("Chuva", String(painel.chuva.com_chuva), painel.chuva.com_chuva ? "chuva" : ""),
+      );
+      const fontes = painel.fontes.length ? painel.fontes.join(" e ") : "sem fonte";
+      selo.textContent = `Feed há ${idade(painel.idade_feed_s)} · ${fontes}`;
+      const falhas = [];
+      if (painel.erros.length) falhas.push(`Fonte indisponível: ${painel.erros.join(", ")}.`);
+      if (painel.chuva.erro) falhas.push("Chuva do Alerta Rio indisponível.");
+      aviso.hidden = !falhas.length;
+      aviso.textContent = falhas.join(" ");
+    }
+
+    function hora(iso) {
+      const data = new Date(iso);
+      if (Number.isNaN(data.getTime())) return "";
+      return data.toLocaleString("pt-BR", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" });
+    }
+
+    function pintarRespostas() {
+      if (!respostasPainel || aba !== "respostas") return;
+      const totais = respostasPainel.totais;
+      kpis.replaceChildren(
+        cartao("Mensagens", String(totais.mensagens)),
+        cartao("Conversas", String(totais.conversas)),
+        cartao("Respondidas", String(totais.respostas)),
+        cartao("Pediu detalhe", String(totais.esclarecimentos), totais.esclarecimentos ? "chuva" : ""),
+        cartao("Falhas", String(totais.erros), totais.erros ? "alerta" : ""),
+        cartao("Sem retorno", String(totais.sem_retorno)),
+      );
+      selo.textContent = "O que o cidadão escreveu e a resposta que saiu em seguida.";
+      aviso.hidden = true;
+      const linhas = document.querySelector("#linhas-resposta");
+      linhas.replaceChildren();
+      if (!respostasPainel.linhas.length) {
+        const vazio = document.createElement("p");
+        vazio.className = "vazio";
+        vazio.textContent = "Nenhuma linha citada ainda.";
+        linhas.append(vazio);
+      }
+      for (const item of respostasPainel.linhas) {
+        const botao = document.createElement("button");
+        botao.type = "button";
+        const nome = document.createElement("strong");
+        nome.textContent = item.numero;
+        botao.append(nome);
+        const meta = document.createElement("small");
+        meta.textContent = `${item.mensagens} mensagens · ${item.respostas} respostas · ${item.perguntas} pedidos`;
+        botao.append(meta);
+        botao.addEventListener("click", () => {
+          linhaAtual = item.numero;
+          filtro.value = item.numero;
+          mostrarAba("frota");
+        });
+        linhas.append(botao);
+      }
+      const trocas = document.querySelector("#trocas");
+      trocas.replaceChildren();
+      if (!respostasPainel.trocas.length) {
+        const vazio = document.createElement("p");
+        vazio.className = "vazio";
+        vazio.textContent = "Nenhuma mensagem de usuário ainda.";
+        trocas.append(vazio);
+        return;
+      }
+      for (const troca of respostasPainel.trocas) {
+        const artigo = document.createElement("article");
+        artigo.className = "troca";
+        const topo = document.createElement("header");
+        const quando = document.createElement("span");
+        const contexto = [hora(troca.quando), troca.conversa ? `conversa ${troca.conversa}` : ""]
+          .filter(Boolean)
+          .join(" · ");
+        quando.textContent = contexto;
+        const marca = document.createElement("span");
+        marca.className = `marca ${troca.desfecho}`;
+        marca.textContent = DESFECHO[troca.desfecho] || troca.desfecho;
+        topo.append(quando, marca);
+        const fala = document.createElement("p");
+        const cidadao = document.createElement("strong");
+        const prefixo = [troca.linha ? `Linha ${troca.linha}` : "", troca.local || ""].filter(Boolean).join(" · ");
+        cidadao.textContent = prefixo ? `Cidadão · ${prefixo}` : "Cidadão";
+        fala.append(cidadao, document.createTextNode(troca.texto));
+        artigo.append(topo, fala);
+        if (troca.retorno) {
+          const retorno = document.createElement("p");
+          retorno.className = "sinal";
+          const sinal = document.createElement("strong");
+          sinal.textContent = "SINAL";
+          retorno.append(sinal, document.createTextNode(troca.retorno.texto));
+          artigo.append(retorno);
+        }
+        trocas.append(artigo);
+      }
+    }
+
+    function mostrar(dados) {
+      painel = dados;
+      mostrarDetalhe(dados);
+      mostrarLista(dados);
+      desenhar(dados);
+      pintarFrota();
+    }
+
+    function mostrarAba(nome) {
+      aba = nome;
+      document.querySelector("#aba-frota").setAttribute("aria-pressed", String(nome === "frota"));
+      document.querySelector("#aba-respostas").setAttribute("aria-pressed", String(nome === "respostas"));
+      document.querySelector("#frota").hidden = nome !== "frota";
+      document.querySelector("#caixa-respostas").hidden = nome !== "respostas";
+      document.querySelector("h1").textContent = nome === "frota" ? "Telemetria da frota" : "Respostas dos usuários";
+      if (nome === "frota") {
+        pintarFrota();
+        mapa.invalidateSize();
+        if (calor) calor.redraw();
+        carregar();
+      } else {
+        pintarRespostas();
+        carregarRespostas();
+      }
+    }
+
+    async function carregar() {
+      const meu = ++serie;
+      const alvo = linhaAtual;
+      const url = alvo
+        ? `/dashboard/telemetria?linha=${encodeURIComponent(alvo)}`
+        : "/dashboard/telemetria";
+      try {
+        const resposta = await fetch(url);
+        if (meu !== serie) return;
+        if (!resposta.ok) throw new Error("falha");
+        const dados = await resposta.json();
+        if (meu !== serie || dados.linha !== (alvo || null)) return;
+        mostrar(dados);
+      } catch {
+        if (meu !== serie) return;
+        aviso.hidden = false;
+        aviso.textContent = "Não consegui ler a telemetria agora.";
+      }
+    }
+
+    async function carregarRespostas() {
+      const meu = ++serieRespostas;
+      try {
+        const resposta = await fetch("/dashboard/telemetria/respostas");
+        if (meu !== serieRespostas) return;
+        if (!resposta.ok) throw new Error("falha");
+        respostasPainel = await resposta.json();
+        if (meu !== serieRespostas) return;
+        pintarRespostas();
+      } catch {
+        if (meu !== serieRespostas || aba !== "respostas") return;
+        aviso.hidden = false;
+        aviso.textContent = "Não consegui ler as respostas agora.";
+      }
+    }
+
+    document.querySelector("#ligar-calor").addEventListener("click", () => {
+      calorLigado = !calorLigado;
+      document.querySelector("#ligar-calor").setAttribute("aria-pressed", String(calorLigado));
+      aplicarCalor();
+    });
+
+    document.querySelector("#aba-frota").addEventListener("click", () => mostrarAba("frota"));
+    document.querySelector("#aba-respostas").addEventListener("click", () => mostrarAba("respostas"));
+
+    document.querySelector("#busca").addEventListener("submit", (evento) => {
+      evento.preventDefault();
+      const texto = filtro.value.trim();
+      if (!painel) return;
+      const achada = painel.linhas.find((item) => item.numero.toLowerCase() === texto.toLowerCase());
+      if (achada) {
+        linhaAtual = achada.numero;
+        carregar();
+      } else {
+        mostrarLista(painel);
+      }
+    });
+    filtro.addEventListener("input", () => {
+      if (painel) mostrarLista(painel);
+    });
+
+    carregar();
+    carregarCalor();
+    setInterval(() => {
+      if (aba === "respostas") carregarRespostas();
+      else carregar();
+    }, 20000);
+  </script>
+</body>
+</html>

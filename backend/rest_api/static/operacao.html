@@ -1,0 +1,236 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex">
+  <title>SINAL · Operação</title>
+  <link rel="stylesheet" href="/estatico/sinal.css">
+  <style>
+    :root { color-scheme: light; --verde: #14c2b3; --fundo: #f3ede3; --texto: #15110e; --critico: #c2410c; }
+    * { box-sizing: border-box; }
+    body { margin: 0; font-family: "Nunito", "Segoe UI", sans-serif; color: var(--texto); background: var(--fundo); }
+    header {
+      display: flex; justify-content: space-between; gap: 16px; align-items: center;
+      padding: 14px 22px; background: #15110e; color: #fff6ef;
+      box-shadow: inset 0 -3px 0 #14c2b3;
+    }
+    .identidade { display: flex; align-items: center; gap: 16px; min-width: 0; }
+    .titulo h1 { margin: 0; font-size: 18px; font-weight: 800; }
+    .titulo p { margin: 2px 0 0; color: #d9cfc6; font-size: 13px; font-weight: 600; }
+    nav { display: flex; gap: 8px; flex-wrap: wrap; }
+    nav a {
+      color: #fff6ef; font-weight: 800; font-size: 13px; text-decoration: none;
+      border: 1px solid rgba(255, 246, 239, 0.28); border-radius: 999px; padding: 6px 12px;
+    }
+    nav a:hover, nav a[aria-current="page"] { background: #14c2b3; color: #15110e; border-color: #14c2b3; }
+    main { max-width: 980px; margin: 0 auto; padding: 24px 16px 64px; display: grid; gap: 16px; }
+    article, form.insight {
+      background: #fff6ef; border: 1px solid #d9cfc6; border-radius: 18px; padding: 18px 20px;
+    }
+    h2 { margin: 0 0 10px; font-size: 18px; font-weight: 800; }
+    .critico { color: var(--critico); font-weight: 800; }
+    dl { display: grid; grid-template-columns: 140px 1fr; gap: 6px 12px; margin: 12px 0; }
+    dt { color: #8c8079; font-weight: 700; }
+    dd { margin: 0; }
+    ul { margin: 8px 0 0; padding-left: 18px; }
+    .acoes { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+    button, select, textarea { font: inherit; }
+    button {
+      background: #14c2b3; color: #15110e; border: 0; border-radius: 999px;
+      padding: 8px 14px; cursor: pointer; font-weight: 800;
+    }
+    button.secundario { background: #fff6ef; color: #10302d; border: 1px solid #14c2b3; }
+    button.perigo { background: #fff6ef; color: var(--critico); border: 1px solid var(--critico); }
+    textarea, select { width: 100%; border: 1px solid #d9cfc6; border-radius: 12px; padding: 8px 10px; background: #fff; }
+    textarea { min-height: 64px; margin: 8px 0; }
+    .erro { color: var(--critico); font-weight: 700; }
+    .vazio { color: #8c8079; }
+    @media (max-width: 800px) {
+      header { flex-direction: column; align-items: flex-start; }
+      dl { grid-template-columns: 1fr; gap: 2px; }
+      dd { margin-bottom: 8px; }
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="identidade">
+      <a class="wordmark" href="/telemetria">SINAL</a>
+      <div class="titulo">
+        <h1>Fila da operação</h1>
+        <p>O número da medição só entra se a ferramenta devolveu.</p>
+      </div>
+    </div>
+    <nav>
+      <a href="/telemetria">Telemetria</a>
+      <a href="/onibus">Quando vem o ônibus</a>
+      <a href="/simulador">Simulador</a>
+      <a href="/operacao" aria-current="page">Operação</a>
+    </nav>
+  </header>
+  <main>
+    <section id="fila"></section>
+    <section id="historico"></section>
+    <form class="insight" id="insight">
+      <h2>Visão SMTR</h2>
+      <p id="insights" class="vazio">Nenhum insight ainda.</p>
+      <button type="submit">Gerar análise</button>
+    </form>
+    <p class="erro" id="erro" hidden></p>
+  </main>
+  <script>
+    const ACOES = [
+      ["despachar_reserva", "Liberar ônibus reserva"],
+      ["segurar_onibus", "Segurar o ônibus da frente"],
+      ["alerta_frota", "Alertar a frota"],
+      ["monitorar", "Só monitorar"],
+    ];
+    const erro = document.querySelector("#erro");
+
+    function mostrarErro(texto) {
+      erro.hidden = !texto;
+      erro.textContent = texto || "";
+    }
+
+    function linha(rotulo, valor) {
+      const dt = document.createElement("dt");
+      dt.textContent = rotulo;
+      const dd = document.createElement("dd");
+      dd.textContent = valor || "—";
+      return [dt, dd];
+    }
+
+    function card(caso) {
+      const artigo = document.createElement("article");
+      const titulo = document.createElement("h2");
+      titulo.textContent = `Linha ${caso.linha || "—"} · ${caso.local || "sem local"}`;
+      artigo.append(titulo);
+      const situacao = document.createElement("p");
+      situacao.className = "critico";
+      situacao.textContent = caso.severidade === "critico" ? "Crítico" : (caso.severidade || "");
+      artigo.append(situacao);
+      const lista = document.createElement("dl");
+      const diag = (caso.diagnostico || {}).texto || "";
+      const campos = [
+        ["Problema", caso.problema],
+        ["Diagnóstico", diag],
+        ["Auditor", caso.parecer_auditor],
+        ["Ação sugerida", caso.acao_proposta],
+        ["Por quê", caso.acao_justificativa],
+        ["Relatos em 30 min", String(caso.n_relatos_cluster || 0)],
+      ];
+      for (const [rotulo, valor] of campos) lista.append(...linha(rotulo, valor));
+      artigo.append(lista);
+      const evidencias = ((caso.diagnostico || {}).evidencias || []);
+      if (evidencias.length) {
+        const ul = document.createElement("ul");
+        for (const item of evidencias) {
+          const li = document.createElement("li");
+          li.textContent = `${item.ferramenta} · ${item.fonte || ""} · ${item.id || ""}`;
+          ul.append(li);
+        }
+        artigo.append(ul);
+      }
+      const comentario = document.createElement("textarea");
+      comentario.placeholder = "Comentário obrigatório para editar ou rejeitar";
+      const escolha = document.createElement("select");
+      for (const [valor, rotulo] of ACOES) {
+        const opcao = document.createElement("option");
+        opcao.value = valor;
+        opcao.textContent = rotulo;
+        if (valor === caso.acao_proposta) opcao.selected = true;
+        escolha.append(opcao);
+      }
+      const acoes = document.createElement("div");
+      acoes.className = "acoes";
+      const aprovar = document.createElement("button");
+      aprovar.type = "button";
+      aprovar.textContent = "Aprovar";
+      const editar = document.createElement("button");
+      editar.type = "button";
+      editar.className = "secundario";
+      editar.textContent = "Editar ação";
+      const rejeitar = document.createElement("button");
+      rejeitar.type = "button";
+      rejeitar.className = "perigo";
+      rejeitar.textContent = "Rejeitar";
+      aprovar.addEventListener("click", () => enviar(caso.id, { decisao: "aprovar", comentario: comentario.value }));
+      editar.addEventListener("click", () => enviar(caso.id, { decisao: "editar", comentario: comentario.value, acao_final: escolha.value }));
+      rejeitar.addEventListener("click", () => enviar(caso.id, { decisao: "rejeitar", comentario: comentario.value }));
+      acoes.append(aprovar, editar, rejeitar, escolha);
+      artigo.append(comentario, acoes);
+      return artigo;
+    }
+
+    async function enviar(id, corpo) {
+      mostrarErro("");
+      const resposta = await fetch(`/dashboard/decisao/${id}`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(corpo),
+      });
+      const dados = await resposta.json().catch(() => ({}));
+      if (!resposta.ok) {
+        mostrarErro(typeof dados.detail === "string" ? dados.detail : "Não consegui registrar a decisão.");
+        return;
+      }
+      await carregar();
+    }
+
+    async function carregar() {
+      const [fila, historico, insights] = await Promise.all([
+        fetch("/dashboard/pendentes").then((r) => r.json()),
+        fetch("/dashboard/historico").then((r) => r.json()),
+        fetch("/dashboard/insights").then((r) => r.json()),
+      ]);
+      const destino = document.querySelector("#fila");
+      destino.replaceChildren();
+      if (!fila.length) {
+        const vazio = document.createElement("p");
+        vazio.className = "vazio";
+        vazio.textContent = "Nenhum caso esperando decisão.";
+        destino.append(vazio);
+      } else {
+        for (const caso of fila) destino.append(card(caso));
+      }
+      const caixa = document.querySelector("#historico");
+      caixa.replaceChildren();
+      const titulo = document.createElement("h2");
+      titulo.textContent = "Histórico";
+      caixa.append(titulo);
+      if (!historico.length) {
+        const vazio = document.createElement("p");
+        vazio.className = "vazio";
+        vazio.textContent = "Ainda não há decisão.";
+        caixa.append(vazio);
+      } else {
+        const ul = document.createElement("ul");
+        for (const item of historico) {
+          const li = document.createElement("li");
+          li.textContent = `${item.decisao}: sugerida ${item.acao_proposta || "—"}, final ${item.acao_final || "—"}`;
+          ul.append(li);
+        }
+        caixa.append(ul);
+      }
+      const texto = document.querySelector("#insights");
+      texto.textContent = insights.length ? insights.map((item) => item.texto).join(" ") : "Nenhum insight ainda.";
+      texto.className = insights.length ? "" : "vazio";
+    }
+
+    document.querySelector("#insight").addEventListener("submit", async (evento) => {
+      evento.preventDefault();
+      mostrarErro("");
+      const resposta = await fetch("/dashboard/insights/gerar", { method: "POST" });
+      if (!resposta.ok) {
+        mostrarErro("Não consegui gerar a análise.");
+        return;
+      }
+      await carregar();
+    });
+
+    carregar().catch(() => mostrarErro("Não consegui abrir a fila."));
+    setInterval(() => carregar().catch(() => {}), 5000);
+  </script>
+</body>
+</html>

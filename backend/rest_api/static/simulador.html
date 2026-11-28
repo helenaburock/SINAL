@@ -1,0 +1,734 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex">
+  <title>SINAL · Denúncia</title>
+  <link rel="stylesheet" href="/estatico/sinal.css">
+  <style>
+    :root {
+      color-scheme: light;
+      --verde: #14c2b3;
+      --verde-escuro: #10302d;
+      --fundo: #f3ede3;
+      --saida: #b7f0ea;
+      --texto: #15110e;
+      --meta: #8c8079;
+      --erro: #c2410c;
+    }
+    * { box-sizing: border-box; }
+    html, body { height: 100%; margin: 0; }
+    body {
+      font-family: "Nunito", "Segoe UI", sans-serif;
+      color: var(--texto);
+      background: #15110e;
+    }
+    body::before {
+      content: "";
+      position: fixed;
+      inset: 0 0 auto 0;
+      height: 4px;
+      background: var(--verde);
+    }
+    .app {
+      position: relative;
+      z-index: 1;
+      height: calc(100dvh - 28px);
+      max-width: 1400px;
+      margin: 14px auto;
+      display: grid;
+      grid-template-columns: 360px 1fr;
+      background: #fff6ef;
+      border-radius: 20px;
+      overflow: hidden;
+      box-shadow: 0 16px 48px rgba(0, 0, 0, 0.35);
+    }
+    .lado {
+      display: flex;
+      flex-direction: column;
+      gap: 16px;
+      padding: 28px 24px;
+      background: #f7e4de;
+      border-right: 1px solid #d9cfc6;
+    }
+    .marca {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+    }
+    .marca span, .avatar {
+      width: 42px;
+      height: 42px;
+      border-radius: 50%;
+      display: grid;
+      place-items: center;
+      background: var(--verde);
+      color: #15110e;
+      font-weight: 800;
+    }
+    .marca strong {
+      display: block;
+      font-family: "Anton", sans-serif;
+      font-weight: 400;
+      font-size: 28px;
+      letter-spacing: 0.08em;
+    }
+    .marca small, .subtitulo { color: var(--meta); font-size: 13px; }
+    .lado h2 { margin: 8px 0 0; font-size: 16px; }
+    .lado ol { margin: 0; padding-left: 18px; color: #322a24; line-height: 1.45; }
+    .lado li + li { margin-top: 8px; }
+    .lado a { color: var(--verde-escuro); font-weight: 800; text-decoration: none; }
+    .lado a:hover { text-decoration: underline; }
+    .conversa {
+      display: flex;
+      flex-direction: column;
+      min-width: 0;
+      min-height: 0;
+      background: var(--fundo);
+    }
+    header.topo {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      padding: 10px 16px;
+      background: #fff6ef;
+      border-bottom: 1px solid #d9cfc6;
+    }
+    header.topo .quem { flex: 1; min-width: 0; }
+    header.topo strong { display: block; }
+    .texto {
+      border: 0;
+      background: transparent;
+      color: var(--verde-escuro);
+      font: inherit;
+      font-size: 13px;
+      font-weight: 600;
+      cursor: pointer;
+      padding: 8px;
+    }
+    .thread {
+      flex: 1;
+      min-height: 0;
+      overflow-y: auto;
+      padding: 18px 7% 8px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      background-image: radial-gradient(rgba(20, 194, 179, 0.22) 1px, transparent 1px);
+      background-size: 14px 14px;
+    }
+    .vazio {
+      align-self: center;
+      max-width: 420px;
+      margin: auto;
+      text-align: center;
+      background: rgba(255, 255, 255, 0.88);
+      border-radius: 12px;
+      padding: 22px 20px;
+    }
+    .vazio h2 { margin: 0 0 8px; font-size: 18px; }
+    .vazio p { margin: 0; color: #322a24; line-height: 1.45; }
+    .bolha {
+      max-width: min(78%, 460px);
+      padding: 6px 8px 4px;
+      border-radius: 8px;
+      box-shadow: 0 1px 0.5px rgba(0, 0, 0, 0.13);
+      overflow-wrap: anywhere;
+    }
+    .bolha p { margin: 2px 4px 0; white-space: pre-wrap; }
+    .bolha time {
+      float: right;
+      margin: 8px 2px 0 12px;
+      color: var(--meta);
+      font-size: 11px;
+    }
+    .bolha img {
+      display: block;
+      width: 100%;
+      max-height: 280px;
+      object-fit: cover;
+      border-radius: 6px;
+    }
+    .bolha audio { display: block; width: min(240px, 70vw); height: 36px; margin: 4px 2px 0; }
+    .icone.gravando { color: #c2410c; }
+    .entrada { align-self: flex-start; background: #fff6ef; border-radius: 0 8px 8px 8px; }
+    .saida { align-self: flex-end; background: var(--saida); border-radius: 8px 0 8px 8px; }
+    .digitando { align-self: flex-start; color: var(--meta); font-size: 14px; background: #fff6ef; }
+    .cartao {
+      align-self: center;
+      width: min(100%, 420px);
+      background: #fff6ef;
+      border-radius: 12px;
+      border-left: 4px solid var(--verde);
+      padding: 12px 14px 14px;
+      box-shadow: 0 1px 2px rgba(0, 0, 0, 0.08);
+    }
+    .cartao h3 { margin: 0 0 10px; font-size: 14px; }
+    .cartao dl {
+      display: grid;
+      grid-template-columns: 88px 1fr;
+      gap: 6px 10px;
+      margin: 0;
+    }
+    .cartao dt { color: var(--meta); font-size: 12px; }
+    .cartao dd { margin: 0; font-size: 14px; }
+    .alta { color: #c2410c; font-weight: 800; }
+    .media { color: #ff7a1a; font-weight: 800; }
+    .baixa { color: #10302d; font-weight: 800; }
+    .erro {
+      margin: 0 16px 8px;
+      background: #fff1e6;
+      color: var(--erro);
+      padding: 8px 10px;
+      border-radius: 8px;
+      font-size: 13px;
+    }
+    .previa {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      margin: 0 16px 8px;
+    }
+    .previa img { width: 56px; height: 56px; object-fit: cover; border-radius: 8px; }
+    .previa .faixa { font-size: 13px; }
+    .previa button, .icone, .enviar {
+      border: 0;
+      background: transparent;
+      cursor: pointer;
+      color: var(--meta);
+    }
+    .composer {
+      display: flex;
+      gap: 8px;
+      align-items: flex-end;
+      padding: 8px 16px 16px;
+      background: #fff6ef;
+      border-top: 1px solid #d9cfc6;
+    }
+textarea {
+  flex: 1;
+  border: 0;
+  border-radius: 8px;
+  padding: 11px 12px;
+  resize: none;
+  min-height: 44px;
+  max-height: 120px;
+  overflow-y: hidden;
+  font: inherit;
+  font-size: 15px;
+}
+    textarea:focus, .texto:focus-visible, .icone:focus-visible, .enviar:focus-visible {
+      outline: 2px solid var(--verde);
+      outline-offset: 2px;
+    }
+    .enviar {
+      width: 44px;
+      height: 44px;
+      border-radius: 50%;
+      background: var(--verde);
+      color: #15110e;
+      display: grid;
+      place-items: center;
+    }
+    .enviar:disabled { opacity: 0.55; cursor: default; }
+[hidden] { display: none !important; }
+.arquivo {
+  position: fixed;
+  left: -10000px;
+  width: 1px;
+  height: 1px;
+  opacity: 0;
+}
+    .sugestao {
+      align-self: center;
+      border: 0;
+      background: #fff6ef;
+      color: var(--verde-escuro);
+      border-radius: 999px;
+      padding: 8px 12px;
+      font: inherit;
+      font-size: 13px;
+      font-weight: 800;
+      cursor: pointer;
+      box-shadow: 0 1px 0.5px rgba(0, 0, 0, 0.13);
+    }
+    @media (max-width: 800px) {
+      body::before { display: none; }
+      .app { grid-template-columns: 1fr; max-width: none; }
+      .lado { display: none; }
+      .thread { padding-inline: 12px; }
+    }
+  </style>
+</head>
+<body>
+  <div class="app">
+    <aside class="lado">
+      <div class="marca">
+        <span>S</span>
+        <div>
+          <strong>SINAL</strong>
+          <small>Denúncia e trajeto</small>
+        </div>
+      </div>
+      <h2>Como registrar</h2>
+      <ol>
+        <li>Pergunte qual ônibus faz um trajeto, ou conte o que está acontecendo.</li>
+        <li>Se puder, anexe uma foto do ponto, do ônibus ou da via.</li>
+        <li>A IA lê o texto, o áudio e a foto e pergunta só o que faltar.</li>
+        <li>Se a medição indicar falha grave, a operação aprova a ação antes da resposta final.</li>
+      </ol>
+      <p><a href="/onibus">Quando vem o ônibus</a> · <a href="/operacao">Operação</a> · <a href="/telemetria">Telemetria</a></p>
+      <p>Este é o mesmo canal do WhatsApp. O número real entra pelo WAHA; aqui dá para ensaiar a conversa.</p>
+    </aside>
+    <section class="conversa">
+      <header class="topo">
+        <div class="avatar" aria-hidden="true">S</div>
+        <div class="quem">
+          <strong>SINAL</strong>
+          <div class="subtitulo" id="subtitulo">online</div>
+        </div>
+        <button type="button" class="texto" id="nova">Nova conversa</button>
+      </header>
+      <div class="thread" id="thread" aria-live="polite"></div>
+      <p class="erro" id="erro" hidden></p>
+      <div class="previa" id="previa" hidden>
+        <img id="miniatura" alt="Foto selecionada" hidden>
+        <span class="faixa" id="faixa-audio" hidden>Áudio pronto para enviar</span>
+        <button type="button" id="remover-foto">Remover</button>
+      </div>
+      <form class="composer" id="form">
+        <button type="button" class="icone" id="gravar" aria-label="Gravar áudio" aria-pressed="false">
+          <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
+            <rect x="9" y="3" width="6" height="11" rx="3"></rect>
+            <path d="M6 11a6 6 0 0 0 12 0M12 17v4"></path>
+          </svg>
+        </button>
+        <button type="button" class="icone" id="anexar" aria-label="Anexar foto">
+          <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
+            <path d="M21.4 11.1 12.2 20.3a5 5 0 0 1-7.1-7.1l9.2-9.2a3.5 3.5 0 0 1 4.9 4.9l-9.2 9.2a2 2 0 0 1-2.8-2.8l8.5-8.5"></path>
+          </svg>
+        </button>
+        <input class="arquivo" id="foto" type="file" accept="image/jpeg,image/png,image/webp" tabindex="-1">
+        <textarea id="mensagem" rows="1" maxlength="4000" placeholder="Mensagem" aria-label="Mensagem da denúncia"></textarea>
+        <button type="submit" class="enviar" id="enviar" aria-label="Enviar denúncia">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+            <path d="M3.4 20.6 21.8 12 3.4 3.4l.1 6.7L16 12 3.5 13.9z"></path>
+          </svg>
+        </button>
+      </form>
+    </section>
+  </div>
+  <script>
+    const EXEMPLO = "O ônibus da linha 474 não passa há 40 minutos no ponto da Avenida Rio Branco.";
+    const URGENCIA = { baixa: "Baixa", media: "Média", alta: "Alta" };
+    const SITUACAO = { critico: "Crítica, com a operação", rotina: "Dentro da referência", inconclusivo: "Sem medição" };
+    const estado = {
+      chatId: "",
+      mensagens: [],
+      relato: null,
+      foto: null,
+      audio: null,
+      gravando: false,
+      enviando: false,
+      erro: "",
+    };
+
+    const thread = document.querySelector("#thread");
+    const campo = document.querySelector("#mensagem");
+    const erro = document.querySelector("#erro");
+    const previa = document.querySelector("#previa");
+    const miniatura = document.querySelector("#miniatura");
+    const arquivo = document.querySelector("#foto");
+
+    function chatId() {
+      const chave = "sinal.chatId";
+      let id = localStorage.getItem(chave);
+      if (!id) {
+        id = `simulador-${crypto.randomUUID()}@c.us`;
+        localStorage.setItem(chave, id);
+      }
+      return id;
+    }
+
+    function hora(iso) {
+      const data = new Date(iso);
+      if (Number.isNaN(data.getTime())) return "";
+      return data.toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" });
+    }
+
+    function rotulo(relato) {
+      const status = relato && relato.status;
+      if (status === "triada") return "Denúncia registrada";
+      if (status === "aguardando_decisao") return "Com a operação";
+      if (status === "respondido") return "Resposta enviada";
+      if (status === "inconclusivo") return "Sem medição automática";
+      if (status === "rejeitado") return "Registrada sem ação extra";
+      if (status === "aguardando_esclarecimento") return "Completando a denúncia";
+      if (status === "erro_triagem") return "Não foi possível analisar";
+      if (status === "consulta") return "Consulta de ônibus";
+      if (status === "erro_rota") return "Não foi possível encaminhar";
+      if (status === "recebida") return "Denúncia recebida";
+      return "online";
+    }
+
+    function bolha(msg) {
+      const artigo = document.createElement("article");
+      artigo.className = `bolha ${msg.papel === "cidadao" ? "saida" : "entrada"}`;
+      if (msg.audioLocal || (msg.mime || "").startsWith("audio/")) {
+        const player = document.createElement("audio");
+        player.controls = true;
+        player.src = msg.audioLocal || msg.midia_url;
+        artigo.append(player);
+      }
+      if (msg.localUrl || (msg.midia_url && !(msg.mime || "").startsWith("audio/"))) {
+        const img = document.createElement("img");
+        img.src = msg.localUrl || msg.midia_url;
+        img.alt = "Foto enviada na denúncia";
+        artigo.append(img);
+      }
+      if (msg.texto) {
+        const p = document.createElement("p");
+        p.textContent = msg.texto;
+        artigo.append(p);
+      }
+      const time = document.createElement("time");
+      time.dateTime = msg.criado_em || "";
+      time.textContent = msg.criado_em ? hora(msg.criado_em) : "agora";
+      artigo.append(time);
+      return artigo;
+    }
+
+    function cartao(resumo) {
+      const caixa = document.createElement("section");
+      caixa.className = "cartao";
+      const titulo = document.createElement("h3");
+      titulo.textContent = resumo.severidade === "critico" ? "Denúncia com a operação" : "Denúncia registrada";
+      caixa.append(titulo);
+      const lista = document.createElement("dl");
+      const linhas = [
+        ["Linha", resumo.linha],
+        ["Local", resumo.local],
+        ["Problema", resumo.problema],
+      ];
+      if (resumo.descricao_foto) linhas.push(["Foto", resumo.descricao_foto]);
+      if (resumo.severidade) linhas.push(["Situação", SITUACAO[resumo.severidade] || resumo.severidade]);
+      for (const [rotuloCampo, valor] of linhas) {
+        const dt = document.createElement("dt");
+        dt.textContent = rotuloCampo;
+        const dd = document.createElement("dd");
+        dd.textContent = valor || "—";
+        lista.append(dt, dd);
+      }
+      const dt = document.createElement("dt");
+      dt.textContent = "Urgência";
+      const dd = document.createElement("dd");
+      dd.textContent = URGENCIA[resumo.urgencia] || "Média";
+      dd.className = resumo.urgencia || "media";
+      lista.append(dt, dd);
+      caixa.append(lista);
+      return caixa;
+    }
+
+    function render() {
+      const pedacos = [];
+      if (!estado.mensagens.length && !estado.enviando) {
+        const vazio = document.createElement("div");
+        vazio.className = "vazio";
+        const titulo = document.createElement("h2");
+        titulo.textContent = "Pergunte ou conte o que aconteceu";
+        const texto = document.createElement("p");
+        texto.textContent = "Peça qual ônibus faz um trajeto, ou descreva a linha, o ponto e o problema. O Gemini lê a mensagem e manda para o lugar certo.";
+        const sugestao = document.createElement("button");
+        sugestao.type = "button";
+        sugestao.className = "sugestao";
+        sugestao.textContent = "Usar o exemplo da linha 474";
+sugestao.addEventListener("click", () => {
+  campo.value = EXEMPLO;
+  ajustarCampo();
+  campo.focus();
+});
+        vazio.append(titulo, texto, sugestao);
+        pedacos.push(vazio);
+      }
+      for (const msg of estado.mensagens) {
+        pedacos.push(bolha(msg));
+        if (msg.resumo) pedacos.push(cartao(msg.resumo));
+      }
+      if (estado.enviando) {
+        const espera = document.createElement("article");
+        espera.className = "bolha digitando";
+        const temFoto = estado.foto || estado.mensagens.some((m) => m.localUrl);
+        const temAudio = estado.audio || estado.mensagens.some((m) => m.audioLocal);
+        espera.textContent = temAudio ? "Ouvindo o áudio…" : temFoto ? "Lendo o texto e a foto…" : "Lendo a mensagem…";
+        pedacos.push(espera);
+      }
+      thread.replaceChildren(...pedacos);
+      thread.scrollTop = thread.scrollHeight;
+      document.querySelector("#subtitulo").textContent = rotulo(estado.relato);
+      erro.hidden = !estado.erro;
+      erro.textContent = estado.erro;
+      previa.hidden = !estado.foto && !estado.audio;
+      miniatura.hidden = !estado.foto;
+      if (estado.foto) miniatura.src = estado.foto.preview;
+      document.querySelector("#faixa-audio").hidden = !estado.audio;
+      const gravar = document.querySelector("#gravar");
+      gravar.setAttribute("aria-pressed", estado.gravando ? "true" : "false");
+      gravar.classList.toggle("gravando", estado.gravando);
+      gravar.setAttribute("aria-label", estado.gravando ? "Parar gravação" : "Gravar áudio");
+      document.querySelector("#enviar").disabled = estado.enviando;
+    }
+
+    async function carregar() {
+      const resposta = await fetch(`/conversas/${encodeURIComponent(estado.chatId)}`);
+      if (!resposta.ok) throw new Error("Não consegui abrir a conversa.");
+      const corpo = await resposta.json();
+      estado.mensagens = corpo.mensagens || [];
+      estado.relato = corpo.relato;
+    }
+
+    function paraBase64(bytes) {
+      let texto = "";
+      const passo = 0x8000;
+      for (let i = 0; i < bytes.length; i += passo) {
+        texto += String.fromCharCode(...bytes.subarray(i, i + passo));
+      }
+      return btoa(texto);
+    }
+
+    async function comprimir(file) {
+      const bitmap = await createImageBitmap(file);
+      const escala = Math.min(1, 1600 / Math.max(bitmap.width, bitmap.height));
+      const canvas = document.createElement("canvas");
+      canvas.width = Math.max(1, Math.round(bitmap.width * escala));
+      canvas.height = Math.max(1, Math.round(bitmap.height * escala));
+      const ctx = canvas.getContext("2d");
+      ctx.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+      bitmap.close();
+      const blob = await new Promise((resolve) => canvas.toBlob(resolve, "image/jpeg", 0.85));
+      if (!blob) throw new Error("Não consegui preparar a foto.");
+      return new Uint8Array(await blob.arrayBuffer());
+    }
+
+    async function lerFoto(file) {
+      const bytes = await comprimir(file);
+      if (bytes.length > 7_000_000) throw new Error("A foto passou de 7 MB.");
+      return { mimetype: "image/jpeg", data: paraBase64(bytes) };
+    }
+
+    function removerFoto() {
+      if (estado.foto) URL.revokeObjectURL(estado.foto.preview);
+      if (estado.audio) URL.revokeObjectURL(estado.audio.preview);
+      estado.foto = null;
+      estado.audio = null;
+      arquivo.value = "";
+      render();
+    }
+
+    let gravador = null;
+    let streamMic = null;
+    let pedacosAudio = [];
+    let limiteGravacao = 0;
+
+    function pararMicrofone() {
+      if (streamMic) streamMic.getTracks().forEach((faixa) => faixa.stop());
+      streamMic = null;
+    }
+
+    async function alternarGravacao() {
+      if (estado.enviando) return;
+      if (gravador && gravador.state === "recording") {
+        gravador.stop();
+        return;
+      }
+      if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+        estado.erro = "Este navegador não grava áudio.";
+        render();
+        return;
+      }
+      try {
+        streamMic = await navigator.mediaDevices.getUserMedia({ audio: true });
+      } catch (falha) {
+        estado.erro = "O navegador não liberou o microfone.";
+        render();
+        return;
+      }
+      const preferido = ["audio/webm;codecs=opus", "audio/webm", "audio/mp4"].find((tipo) => {
+        return window.MediaRecorder && MediaRecorder.isTypeSupported(tipo);
+      });
+      gravador = preferido ? new MediaRecorder(streamMic, { mimeType: preferido }) : new MediaRecorder(streamMic);
+      pedacosAudio = [];
+      gravador.ondataavailable = (evento) => {
+        if (evento.data && evento.data.size) pedacosAudio.push(evento.data);
+      };
+      gravador.onstop = async () => {
+        clearTimeout(limiteGravacao);
+        pararMicrofone();
+        estado.gravando = false;
+        const tipo = (gravador.mimeType || "audio/webm").split(";")[0];
+        const blob = new Blob(pedacosAudio, { type: tipo });
+        if (blob.size < 800) {
+          estado.erro = "O áudio ficou curto demais. Grave de novo.";
+          render();
+          return;
+        }
+        if (blob.size > 7_000_000) {
+          estado.erro = "O áudio passou de 7 MB.";
+          render();
+          return;
+        }
+        const bytes = new Uint8Array(await blob.arrayBuffer());
+        if (estado.audio) URL.revokeObjectURL(estado.audio.preview);
+        estado.audio = { mimetype: tipo, data: paraBase64(bytes), preview: URL.createObjectURL(blob) };
+        estado.erro = "";
+        render();
+      };
+      estado.gravando = true;
+      estado.erro = "";
+      gravador.start();
+      limiteGravacao = setTimeout(() => {
+        if (gravador && gravador.state === "recording") gravador.stop();
+      }, 60000);
+      render();
+    }
+
+    async function enviar(evento) {
+      evento.preventDefault();
+      const texto = campo.value.trim();
+      if (estado.enviando) return;
+      if (!texto && !estado.foto && !estado.audio) {
+        estado.erro = "Escreva a denúncia, grave um áudio ou anexe uma foto.";
+        render();
+        return;
+      }
+      estado.enviando = true;
+      estado.erro = "";
+      const preview = estado.foto && estado.foto.preview;
+      const audioLocal = estado.audio && estado.audio.preview;
+      estado.mensagens = estado.mensagens.concat([{
+        id: "local",
+        papel: "cidadao",
+        texto,
+        localUrl: preview,
+        audioLocal,
+        mime: estado.audio ? estado.audio.mimetype : "",
+        criado_em: new Date().toISOString(),
+      }]);
+      render();
+      try {
+        let media;
+        let audioExtra;
+        if (estado.foto) {
+          media = { mimetype: estado.foto.mimetype, data: estado.foto.data, filename: "foto.jpg" };
+          if (estado.audio) audioExtra = { mimetype: estado.audio.mimetype, data: estado.audio.data };
+        } else if (estado.audio) {
+          media = { mimetype: estado.audio.mimetype, data: estado.audio.data, filename: "audio.webm" };
+        }
+        const resposta = await fetch("/webhooks/waha", {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            "X-Sinal-Canal": "simulador",
+          },
+          body: JSON.stringify({
+            event: "message",
+            session: "simulador",
+            payload: {
+              id: crypto.randomUUID(),
+              timestamp: Math.floor(Date.now() / 1000),
+              from: estado.chatId,
+              chatId: estado.chatId,
+              fromMe: false,
+              body: texto,
+              hasMedia: Boolean(media || audioExtra),
+              media,
+              audio: audioExtra,
+            },
+          }),
+        });
+        const corpo = await resposta.json().catch(() => ({}));
+        if (!resposta.ok) {
+          const detalhe = typeof corpo.detail === "string" ? corpo.detail : "Não consegui enviar a denúncia.";
+          throw new Error(detalhe);
+        }
+        estado.mensagens = corpo.mensagens || [];
+        estado.relato = corpo.relato;
+        campo.value = "";
+        ajustarCampo();
+        if (estado.foto) URL.revokeObjectURL(estado.foto.preview);
+        if (estado.audio) URL.revokeObjectURL(estado.audio.preview);
+        estado.foto = null;
+        estado.audio = null;
+        arquivo.value = "";
+      } catch (falha) {
+        estado.mensagens = estado.mensagens.filter((msg) => msg.id !== "local");
+        estado.erro = falha.message || "Não consegui falar com o servidor.";
+      } finally {
+        estado.enviando = false;
+        render();
+      }
+    }
+
+    document.querySelector("#gravar").addEventListener("click", alternarGravacao);
+    document.querySelector("#anexar").addEventListener("click", () => arquivo.click());
+    document.querySelector("#remover-foto").addEventListener("click", removerFoto);
+    document.querySelector("#nova").addEventListener("click", async () => {
+      localStorage.removeItem("sinal.chatId");
+      estado.chatId = chatId();
+      estado.mensagens = [];
+      estado.relato = null;
+      estado.erro = "";
+      render();
+    });
+    arquivo.addEventListener("change", async () => {
+      const file = arquivo.files && arquivo.files[0];
+      if (!file) return;
+      if (!file.type.startsWith("image/")) {
+        estado.erro = "Envie uma foto em JPG, PNG ou WebP.";
+        arquivo.value = "";
+        render();
+        return;
+      }
+      try {
+        const lida = await lerFoto(file);
+        if (estado.foto) URL.revokeObjectURL(estado.foto.preview);
+        estado.foto = { ...lida, preview: URL.createObjectURL(file) };
+        estado.erro = "";
+      } catch (falha) {
+        estado.erro = falha.message;
+        arquivo.value = "";
+      }
+      render();
+    });
+    function ajustarCampo() {
+  campo.style.height = "auto";
+  campo.style.height = Math.min(campo.scrollHeight, 120) + "px";
+  campo.style.overflowY = campo.scrollHeight > 120 ? "auto" : "hidden";
+}
+campo.addEventListener("input", ajustarCampo);
+campo.addEventListener("keydown", (evento) => {
+      if (evento.key === "Enter" && !evento.shiftKey) {
+        evento.preventDefault();
+        document.querySelector("#form").requestSubmit();
+      }
+    });
+    document.querySelector("#form").addEventListener("submit", enviar);
+
+    estado.chatId = chatId();
+    carregar().then(render).catch((falha) => {
+      estado.erro = falha.message;
+      render();
+    });
+    setInterval(async () => {
+      if (estado.enviando || !estado.relato || estado.relato.status !== "aguardando_decisao") return;
+      const antes = estado.mensagens.length;
+      try {
+        await carregar();
+      } catch (falha) {
+        return;
+      }
+      if (estado.mensagens.length !== antes || estado.relato.status !== "aguardando_decisao") render();
+    }, 4000);
+  </script>
+</body>
+</html>
