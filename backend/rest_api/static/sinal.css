@@ -1,0 +1,29 @@
+@import url("https://fonts.googleapis.com/css2?family=Anton&family=Nunito:wght@500;600;700;800&display=swap");
+
+:root {
+  --ink: #15110e;
+  --ink-soft: #322a24;
+  --teal: #14c2b3;
+  --teal-deep: #10302d;
+  --paper: #f3ede3;
+  --blush: #f7e4de;
+  --card: #fff6ef;
+  --line: #d9cfc6;
+  --mute: #8c8079;
+  --alert: #ff7a1a;
+  --sun: #ffc629;
+  --danger: #c2410c;
+  --wash: #fff1e6;
+}
+
+.wordmark {
+  font-family: "Anton", sans-serif;
+  font-weight: 400;
+  font-size: 34px;
+  letter-spacing: 0.08em;
+  line-height: 0.85;
+  color: var(--teal);
+  text-decoration: none;
+}
+
+.wordmark:hover { color: #7aefe6; }
